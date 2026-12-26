@@ -827,10 +827,12 @@ private fun PhotoEditorScreen(
         }
     }
 
-    fun applyPickerColor() {
-        val color = android.graphics.Color.HSVToColor(
-            floatArrayOf(pickerHue, pickerSaturation, pickerBrightness)
-        )
+    fun applyPickerColor(
+        hue: Float = pickerHue,
+        saturation: Float = pickerSaturation,
+        brightness: Float = pickerBrightness
+    ) {
+        val color = android.graphics.Color.HSVToColor(floatArrayOf(hue, saturation, brightness))
         textOverlay = when (colorTarget) {
             TextColorTarget.TEXT -> textOverlay.copy(colorArgb = color)
             TextColorTarget.OUTLINE -> textOverlay.copy(outlineColorArgb = color)
@@ -1320,7 +1322,7 @@ private fun PhotoEditorScreen(
                             val hsv = FloatArray(3)
                             android.graphics.Color.colorToHSV(color, hsv)
                             pickerHue = hsv[0]
-                            applyPickerColor()
+                            applyPickerColor(hue = hsv[0])
                         }
                     )
                     Text(
@@ -1338,7 +1340,7 @@ private fun PhotoEditorScreen(
                         suffix = "%",
                         onValueChange = {
                             pickerSaturation = it
-                            applyPickerColor()
+                            applyPickerColor(saturation = it)
                         }
                     )
                     EditorSliderRow(
@@ -1348,7 +1350,7 @@ private fun PhotoEditorScreen(
                         suffix = "%",
                         onValueChange = {
                             pickerBrightness = it
-                            applyPickerColor()
+                            applyPickerColor(brightness = it)
                         }
                     )
                 }

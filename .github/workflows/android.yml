@@ -238,10 +238,18 @@ jobs:
           echo "Verified Telegram destination: ${chat_title} (ID ${actual_chat_id}, type ${chat_type})."
           echo "Development + build elapsed: ${total_minutes}m ${total_seconds}s; APK compilation: ${build_minutes}m ${build_seconds}s."
           echo "Sending the APK..."
+          apk_path="${GITHUB_WORKSPACE}/app/build/outputs/apk/debug/app-debug.apk"
+          echo "Checking APK file for Telegram upload..."
+          if [[ ! -s "${apk_path}" || ! -r "${apk_path}" ]]; then
+            echo "::error::The built APK is missing or unreadable at ${apk_path}."
+            ls -lah "${GITHUB_WORKSPACE}/app/build/outputs/apk/debug/" || true
+            exit 1
+          fi
+          stat -c "APK ready: %n (%s bytes)" "${apk_path}"
           send_result="$(curl --fail-with-body --silent --show-error \
             --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 \
             -F "chat_id=${TELEGRAM_CHAT_ID}" \
-            -F "document=@app/build/outputs/apk/debug/app-debug.apk;type=application/vnd.android.package-archive" \
+            -F "document=@${apk_path};type=application/vnd.android.package-archive;filename=VirtMaker-v0.1.${GITHUB_RUN_NUMBER}.apk" \
             -F "parse_mode=HTML" \
             -F "caption=${caption}" \
             "${api}/sendDocument")"
