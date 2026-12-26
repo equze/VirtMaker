@@ -1532,12 +1532,13 @@ private fun exportPhotoToDownloads(
     context: Context,
     sourceUriString: String,
     requestedName: String,
-    quality: ExportQuality
+    quality: ExportQuality,
+    textOverlay: TextOverlaySettings
 ): Uri {
     val sourceUri = Uri.parse(sourceUriString)
     val safeName = requestedName
         .trim()
-        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        .replace(Regex("[\\\\/:*?\\\"<>|]"), "_")
         .trim('.')
         .let { raw ->
             when {
@@ -1549,10 +1550,14 @@ private fun exportPhotoToDownloads(
         }
         .take(80)
         .ifBlank { "VirtMaker_photo" }
-    val bitmap = decodeBitmapForExport(context, sourceUri, quality.maxDimension)
+
+    val decodedBitmap = decodeBitmapForExport(context, sourceUri, quality.maxDimension)
+    val bitmap = decodedBitmap.copy(Bitmap.Config.ARGB_8888, true) ?: decodedBitmap
+    if (bitmap !== decodedBitmap) decodedBitmap.recycle()
     val resolver = context.contentResolver
 
     try {
+        drawPhotoTextOverlay(bitmap, textOverlay)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, "$safeName.jpg")
@@ -1572,7 +1577,9 @@ private fun exportPhotoToDownloads(
                 val readyValues = ContentValues().apply {
                     put(MediaStore.MediaColumns.IS_PENDING, 0)
                 }
-                resolver.update(destinationUri, readyValues, null, null)
+                check(resolver.update(destinationUri, readyValues, null, null) >= 0) {
+                    "Не удалось завершить сохранение файла"
+                }
                 saveCreatedPhotoUri(context, destinationUri)
                 return destinationUri
             } catch (error: Exception) {
@@ -1599,6 +1606,76 @@ private fun exportPhotoToDownloads(
     } finally {
         bitmap.recycle()
     }
+}
+
+private fun drawPhotoTextOverlay(bitmap: Bitmap, settings: TextOverlaySettings) {
+    if (settings.text.isBlank()) return
+
+    val canvas = Canvas(bitmap)
+    val textSize = settings.sizeSp * minOf(bitmap.width, bitmap.height) / 360f
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        color = settings.color.android
+        textSize = textSize
+        typeface = Typeface.create(settings.font.androidFamily, Typeface.NORMAL)
+        textAlign = Paint.Align.CENTER
+        style = Paint.Style.FILL
+    }
+    val lines = wrapTextForImage(settings.text, fillPaint, bitmap.width * 0.88f)
+    if (lines.isEmpty()) return
+
+    val metrics = fillPaint.fontMetrics
+    val lineHeight = (metrics.descent - metrics.ascent) * 1.12f
+    val totalHeight = lineHeight * lines.size
+    val centerX = bitmap.width / 2f
+    val centerY = bitmap.height * 0.62f
+    val firstBaseline = centerY - totalHeight / 2f - metrics.ascent
+
+    canvas.save()
+    canvas.rotate(settings.rotationDegrees, centerX, centerY)
+
+    val outlinePaint = Paint(fillPaint).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = (textSize * 0.055f).coerceAtLeast(1.5f)
+        color = if (settings.color == OverlayColor.BLACK) {
+            android.graphics.Color.WHITE
+        } else {
+            android.graphics.Color.BLACK
+        }
+    }
+    val shadowPaint = Paint(fillPaint).apply {
+        setShadowLayer(textSize * 0.075f, 0f, textSize * 0.035f, android.graphics.Color.BLACK)
+    }
+
+    lines.forEachIndexed { index, line ->
+        val baseline = firstBaseline + index * lineHeight
+        canvas.drawText(line, centerX, baseline, outlinePaint)
+        canvas.drawText(line, centerX, baseline, shadowPaint)
+    }
+    canvas.restore()
+}
+
+private fun wrapTextForImage(text: String, paint: Paint, maxWidth: Float): List<String> {
+    val result = mutableListOf<String>()
+    text.split('\n').forEach { paragraph ->
+        val words = paragraph.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) {
+            result.add("")
+        } else {
+            var current = ""
+            words.forEach { word ->
+                val candidate = if (current.isEmpty()) word else "$current $word"
+                if (paint.measureText(candidate) <= maxWidth) {
+                    current = candidate
+                } else {
+                    if (current.isNotEmpty()) result.add(current)
+                    current = word
+                }
+            }
+            if (current.isNotEmpty()) result.add(current)
+        }
+    }
+    return result
 }
 
 private fun openImageInputStream(context: Context, uri: Uri): java.io.InputStream? {
