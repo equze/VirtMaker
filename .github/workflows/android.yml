@@ -50,6 +50,20 @@ jobs:
           path: ~/.android/debug.keystore
           key: virtmaker-debug-signing-key-v1
 
+      - name: Prepare persistent debug signing key
+        run: |
+          mkdir -p "$HOME/.android"
+          if [[ ! -s "$HOME/.android/debug.keystore" ]]; then
+            keytool -genkeypair -v \\
+              -keystore "$HOME/.android/debug.keystore" \\
+              -storetype JKS \\
+              -storepass android \\
+              -alias androiddebugkey \\
+              -keypass android \\
+              -dname "CN=Android Debug,O=Android,C=US" \\
+              -keyalg RSA -keysize 2048 -validity 10000 -noprompt
+          fi
+
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace -PbuildNumber="${GITHUB_RUN_NUMBER}" :app:assembleDebug
 
