@@ -159,7 +159,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TASK_STARTED_AT: "1798309260"
+          TASK_STARTED_AT: "1798310905"
         run: |
           set -euo pipefail
 
@@ -231,8 +231,8 @@ jobs:
           total_seconds=$(( total_duration % 60 ))
           build_minutes=$(( BUILD_DURATION_SECONDS / 60 ))
           build_seconds=$(( BUILD_DURATION_SECONDS % 60 ))
-          caption="$(printf 'VirtMaker v0.1.%s APK отправлен · %s\nРазработка и сборка: %s мин %s сек\nСборка APK: %s мин %s сек' \
-            "${GITHUB_RUN_NUMBER}" "${GITHUB_SHA:0:7}" \
+          caption="$(printf '<b>VirtMaker v0.1.%s</b> <code>#%s</code>\n<b>Разработка</b> <code>%s мин %s сек</code>\n<b>Сборка APK</b> <code>%s мин %s сек</code>' \
+            "${GITHUB_RUN_NUMBER}" "${GITHUB_RUN_NUMBER}" \
             "${total_minutes}" "${total_seconds}" "${build_minutes}" "${build_seconds}")"
 
           echo "Verified Telegram destination: ${chat_title} (ID ${actual_chat_id}, type ${chat_type})."
@@ -242,6 +242,7 @@ jobs:
             --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 \
             -F "chat_id=${TELEGRAM_CHAT_ID}" \
             -F "document=@app/build/outputs/apk/debug/app-debug.apk;type=application/vnd.android.package-archive" \
+            -F "parse_mode=HTML" \
             -F "caption=${caption}" \
             "${api}/sendDocument")"
 
