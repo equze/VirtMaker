@@ -1,15 +1,22 @@
 package com.fatmatilda.virtmaker
 
+import android.Manifest
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.webkit.MimeTypeMap
+import android.os.Environment
+import android.provider.MediaStore
 import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.roundToInt
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,11 +54,14 @@ import androidx.compose.material.icons.outlined.Collections
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -74,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -89,7 +100,6 @@ private enum class AppScreen {
     HOME,
     CREATE_OPTIONS,
     SOURCES,
-    READY,
     PHOTO_ACTIONS,
     EDITOR,
     GALLERY
@@ -97,11 +107,20 @@ private enum class AppScreen {
 
 private enum class PickerMode { IMPORT, REPLACE }
 
-private data class PhotoItem(
-    val uri: String,
-    val title: String,
-    val subtitle: String
+private enum class ExportQuality(val label: String, val maxDimension: Int, val jpegQuality: Int) {
+    P480("480p", 854, 80),
+    P720("720p", 1280, 84),
+    P1080("1080p", 1920, 89),
+    K2("2K", 2560, 92),
+    K4("4K", 3840, 95)
+}
+
+private data class ExportRequest(
+    val fileName: String,
+    val quality: ExportQuality
 )
+
+private const val CREATED_PHOTOS_KEY = "created_photo_uris"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -144,6 +163,7 @@ private fun VirtMakerApp() {
     var selectedSourceUri by remember { mutableStateOf<String?>(null) }
     var editorPhotoUri by remember { mutableStateOf<String?>(null) }
     var editorReturnScreen by remember { mutableStateOf(AppScreen.PHOTO_ACTIONS) }
+    var pendingExportRequest by remember { mutableStateOf<ExportRequest?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -204,6 +224,41 @@ private fun VirtMakerApp() {
         )
     }
 
+    val completeExport: (ExportRequest) -> Unit = { request ->
+        runCatching {
+            exportPhotoToDownloads(context, editorPhotoUri ?: error("No photo selected"), request.fileName, request.quality)
+            createdPhotoUris = loadCreatedPhotoUris(context)
+            screen = AppScreen.GALLERY
+            Toast.makeText(context, "Фото сохранено в Загрузки и добавлено в галерею VirtMaker", Toast.LENGTH_LONG).show()
+        }.onFailure { error ->
+            Toast.makeText(context, "Не удалось экспортировать фото: ${error.message ?: "ошибка"}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val request = pendingExportRequest
+        pendingExportRequest = null
+        if (granted && request != null) {
+            completeExport(request)
+        } else if (request != null) {
+            Toast.makeText(context, "Для сохранения в Загрузки нужно разрешение на файлы", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val requestExport: (ExportRequest) -> Unit = { request ->
+        if (
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingExportRequest = request
+            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            completeExport(request)
+        }
+    }
+
     val openTelegram: () -> Unit = {
         runCatching {
             context.startActivity(
@@ -217,7 +272,7 @@ private fun VirtMakerApp() {
     BackHandler(enabled = screen != AppScreen.HOME) {
         screen = when (screen) {
             AppScreen.CREATE_OPTIONS -> AppScreen.HOME
-            AppScreen.SOURCES, AppScreen.READY -> AppScreen.CREATE_OPTIONS
+            AppScreen.SOURCES -> AppScreen.CREATE_OPTIONS
             AppScreen.PHOTO_ACTIONS -> AppScreen.SOURCES
             AppScreen.EDITOR -> editorReturnScreen
             AppScreen.GALLERY -> AppScreen.HOME
@@ -236,7 +291,6 @@ private fun VirtMakerApp() {
         AppScreen.CREATE_OPTIONS -> CreateOptionsScreen(
             onBack = { screen = AppScreen.HOME },
             onChooseSources = { screen = AppScreen.SOURCES },
-            onChooseReady = { screen = AppScreen.READY },
             onImportFromPhone = launchImport
         )
 
@@ -248,10 +302,6 @@ private fun VirtMakerApp() {
                 selectedSourceUri = uri
                 screen = AppScreen.PHOTO_ACTIONS
             }
-        )
-
-        AppScreen.READY -> ReadyPhotosScreen(
-            onBack = { screen = AppScreen.CREATE_OPTIONS }
         )
 
         AppScreen.PHOTO_ACTIONS -> selectedSourceUri?.let { uri ->
@@ -286,15 +336,8 @@ private fun VirtMakerApp() {
             PhotoEditorScreen(
                 photoUri = uri,
                 onBack = { screen = editorReturnScreen },
-                onExport = {
-                    runCatching {
-                        savePhotoToGallery(context, uri)
-                        createdPhotoUris = loadCreatedPhotoUris(context)
-                        screen = AppScreen.GALLERY
-                        Toast.makeText(context, "Фото экспортировано в галерею VirtMaker", Toast.LENGTH_SHORT).show()
-                    }.onFailure {
-                        Toast.makeText(context, "Не удалось экспортировать фото", Toast.LENGTH_LONG).show()
-                    }
+                onExport = { fileName, quality ->
+                    requestExport(ExportRequest(fileName, quality))
                 }
             )
         } ?: run {
@@ -363,15 +406,32 @@ private fun HomeScreen(
             )
         }
 
-        Spacer(Modifier.height(20.dp))
-        Text(
-            text = "VirtMaker — приложение для создания фото и видео для TikTok. Собирай собственный визуальный стиль, добавляй настроение и превращай идеи в контент. Сейчас доступны импорт, просмотр и экспорт фотографий; инструменты для видео появятся в следующих обновлениях.",
-            color = TextMuted,
-            fontSize = 15.sp,
-            lineHeight = 23.sp
-        )
+        Spacer(Modifier.height(24.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Surface)
+                .border(1.dp, Color(0xFF29272E), RoundedCornerShape(20.dp))
+                .padding(18.dp)
+        ) {
+            Text(
+                "TIKTOK CONTENT",
+                color = Accent,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.5.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Приложение создано Fat Matilda для создания контента и публикации видео в TikTok.",
+                color = TextMuted,
+                fontSize = 14.sp,
+                lineHeight = 21.sp
+            )
+        }
 
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(24.dp))
 
         Button(
             onClick = onCreatePhoto,
@@ -440,7 +500,6 @@ private fun HomeScreen(
 private fun CreateOptionsScreen(
     onBack: () -> Unit,
     onChooseSources: () -> Unit,
-    onChooseReady: () -> Unit,
     onImportFromPhone: () -> Unit
 ) {
     Column(
@@ -466,17 +525,10 @@ private fun CreateOptionsScreen(
         )
         Spacer(Modifier.height(12.dp))
         OptionButton(
-            title = "ВЫБРАТЬ ГОТОВЫЕ",
-            subtitle = "Подборка VirtMaker",
-            onClick = onChooseReady,
-            primary = false
-        )
-        Spacer(Modifier.height(12.dp))
-        OptionButton(
             title = "ИМПОРТИРОВАТЬ С ТЕЛЕФОНА",
             subtitle = "Загрузить фотографию из галереи",
             onClick = onImportFromPhone,
-            primary = true
+            primary = false
         )
         Spacer(Modifier.weight(1f))
         Text(
@@ -540,33 +592,6 @@ private fun SourcesScreen(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun ReadyPhotosScreen(onBack: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
-            .padding(top = 14.dp, bottom = 24.dp)
-    ) {
-        ScreenHeader(
-            title = "ГОТОВЫЕ ФОТО",
-            subtitle = "Подборка VirtMaker",
-            onBack = onBack
-        )
-        Spacer(Modifier.height(18.dp))
-        EmptyState(
-            icon = {
-                Icon(Icons.Outlined.Collections, contentDescription = null, tint = Accent, modifier = Modifier.size(32.dp))
-            },
-            title = "Здесь пока пусто",
-            subtitle = "Готовые фотографии появятся здесь в одном из следующих обновлений."
-        )
     }
 }
 
@@ -656,8 +681,12 @@ private fun ImportedPhotoActionsScreen(
 private fun PhotoEditorScreen(
     photoUri: String,
     onBack: () -> Unit,
-    onExport: () -> Unit
+    onExport: (String, ExportQuality) -> Unit
 ) {
+    var showExportDialog by remember(photoUri) { mutableStateOf(false) }
+    var fileName by remember(photoUri) { mutableStateOf("VirtMaker_photo") }
+    var selectedQuality by remember(photoUri) { mutableStateOf(ExportQuality.P1080) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -691,7 +720,7 @@ private fun PhotoEditorScreen(
                 letterSpacing = 1.5.sp
             )
             Button(
-                onClick = onExport,
+                onClick = { showExportDialog = true },
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -731,6 +760,110 @@ private fun PhotoEditorScreen(
             color = TextMuted,
             fontSize = 11.sp,
             lineHeight = 16.sp
+        )
+    }
+
+    if (showExportDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            title = {
+                Text(
+                    "ЭКСПОРТ ФОТО",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = fileName,
+                        onValueChange = { fileName = it.take(80) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Название файла") }
+                    )
+                    Text(
+                        "КАЧЕСТВО",
+                        color = TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp
+                    )
+                    Text(
+                        "Максимальная сторона изображения",
+                        color = TextMuted,
+                        fontSize = 10.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        ExportQuality.values().take(3).forEach { option ->
+                            QualityOption(
+                                option = option,
+                                selected = selectedQuality == option,
+                                modifier = Modifier.weight(1f),
+                                onClick = { selectedQuality = option }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        ExportQuality.values().drop(3).forEach { option ->
+                            QualityOption(
+                                option = option,
+                                selected = selectedQuality == option,
+                                modifier = Modifier.weight(1f),
+                                onClick = { selectedQuality = option }
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExportDialog = false
+                        onExport(fileName, selectedQuality)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Accent,
+                        contentColor = Background
+                    )
+                ) {
+                    Text("ЭКСПОРТИРОВАТЬ", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExportDialog = false }) {
+                    Text("ОТМЕНА", color = TextMuted)
+                }
+            },
+            containerColor = Surface,
+            titleContentColor = TextPrimary,
+            textContentColor = TextMuted
+        )
+    }
+}
+
+@Composable
+private fun QualityOption(
+    option: ExportQuality,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Accent else SurfaceRaised)
+            .clickable(onClick = onClick)
+            .padding(vertical = 11.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            option.label,
+            color = if (selected) Background else TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold
         )
     }
 }
@@ -1057,38 +1190,124 @@ private fun saveImportedPhotoUris(context: Context, uris: List<String>) {
 }
 
 private fun loadCreatedPhotoUris(context: Context): List<String> {
-    val directory = File(context.filesDir, "created_photos")
-    return directory.listFiles()
+    val preferences = context.getSharedPreferences(AppConfig.PREFERENCES_NAME, Context.MODE_PRIVATE)
+    val savedUris = preferences.getString(CREATED_PHOTOS_KEY, "")
+        .orEmpty()
+        .split('\n')
+        .filter { it.isNotBlank() }
+    val legacyDirectory = File(context.filesDir, "created_photos")
+    val legacyUris = legacyDirectory.listFiles()
         ?.filter { it.isFile && it.length() > 0L }
         ?.sortedByDescending { it.lastModified() }
         ?.map { Uri.fromFile(it).toString() }
         .orEmpty()
+    return (savedUris + legacyUris).distinct()
 }
 
-private fun savePhotoToGallery(context: Context, uriString: String): File {
-    val sourceUri = Uri.parse(uriString)
-    val extension = MimeTypeMap.getSingleton()
-        .getExtensionFromMimeType(context.contentResolver.getType(sourceUri))
-        ?.lowercase()
-        ?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "avif") }
-        ?: "jpg"
-    val directory = File(context.filesDir, "created_photos")
-    check(directory.exists() || directory.mkdirs()) { "Cannot create gallery directory" }
+private fun saveCreatedPhotoUri(context: Context, uri: Uri) {
+    val preferences = context.getSharedPreferences(AppConfig.PREFERENCES_NAME, Context.MODE_PRIVATE)
+    val existing = preferences.getString(CREATED_PHOTOS_KEY, "")
+        .orEmpty()
+        .split('\n')
+        .filter { it.isNotBlank() }
+    val updated = (listOf(uri.toString()) + existing)
+        .distinct()
+        .take(500)
+    preferences.edit().putString(CREATED_PHOTOS_KEY, updated.joinToString("\n")).apply()
+}
 
-    val destination = File(directory, "virtmaker_${System.currentTimeMillis()}.$extension")
+private fun exportPhotoToDownloads(
+    context: Context,
+    sourceUriString: String,
+    requestedName: String,
+    quality: ExportQuality
+): Uri {
+    val sourceUri = Uri.parse(sourceUriString)
+    val safeName = requestedName
+        .trim()
+        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        .trim('.')
+        .take(80)
+        .ifBlank { "VirtMaker_photo" }
+    val bitmap = decodeBitmapForExport(context, sourceUri, quality.maxDimension)
+    val resolver = context.contentResolver
+
     try {
-        val input = context.contentResolver.openInputStream(sourceUri)
-            ?: error("Cannot open selected photo")
-        input.use { source ->
-            FileOutputStream(destination).use { output ->
-                source.copyTo(output)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "$safeName.jpg")
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/VirtMaker")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
+            val destinationUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("Не удалось создать файл в папке Загрузки")
+            try {
+                resolver.openOutputStream(destinationUri, "w")?.use { output ->
+                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality.jpegQuality, output)) {
+                        "Не удалось записать изображение"
+                    }
+                    output.flush()
+                } ?: error("Не удалось открыть файл для записи")
+                val readyValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(destinationUri, readyValues, null, null)
+                saveCreatedPhotoUri(context, destinationUri)
+                return destinationUri
+            } catch (error: Exception) {
+                resolver.delete(destinationUri, null, null)
+                throw error
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val directory = File(downloads, "VirtMaker")
+            check(directory.exists() || directory.mkdirs()) { "Не удалось создать папку Загрузки/VirtMaker" }
+            val destination = File(directory, "$safeName.jpg")
+            FileOutputStream(destination).use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality.jpegQuality, output)) {
+                    "Не удалось записать изображение"
+                }
+                output.flush()
+            }
+            MediaScannerConnection.scanFile(context, arrayOf(destination.absolutePath), arrayOf("image/jpeg"), null)
+            val destinationUri = Uri.fromFile(destination)
+            saveCreatedPhotoUri(context, destinationUri)
+            return destinationUri
         }
-        return destination
-    } catch (error: Exception) {
-        destination.delete()
-        throw error
+    } finally {
+        bitmap.recycle()
     }
+}
+
+private fun decodeBitmapForExport(context: Context, uri: Uri, maxDimension: Int): Bitmap {
+    val resolver = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        ?: error("Не удалось открыть исходное фото")
+    check(bounds.outWidth > 0 && bounds.outHeight > 0) { "Файл не является поддерживаемым изображением" }
+
+    var sampleSize = 1
+    while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxDimension * 2) {
+        sampleSize *= 2
+    }
+    val options = BitmapFactory.Options().apply {
+        inJustDecodeBounds = false
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        ?: error("Не удалось декодировать исходное фото")
+    val longestSide = maxOf(decoded.width, decoded.height)
+    if (longestSide <= maxDimension) return decoded
+
+    val scale = maxDimension.toFloat() / longestSide.toFloat()
+    val width = (decoded.width * scale).roundToInt().coerceAtLeast(1)
+    val height = (decoded.height * scale).roundToInt().coerceAtLeast(1)
+    val resized = Bitmap.createScaledBitmap(decoded, width, height, true)
+    if (resized !== decoded) decoded.recycle()
+    return resized
 }
 
 private fun decodeUriThumbnail(context: Context, uriString: String): Bitmap? {
