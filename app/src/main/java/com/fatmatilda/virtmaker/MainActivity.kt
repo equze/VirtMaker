@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.webkit.MimeTypeMap
+import java.io.File
+import java.io.FileOutputStream
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -80,7 +83,7 @@ private val TextMuted = Color(0xFF969198)
 private val Accent = Color(0xFFF3A0BD)
 private val AccentDeep = Color(0xFFDB789E)
 
-private enum class AppScreen { HOME, LIBRARY, PREVIEW }
+private enum class AppScreen { HOME, LIBRARY, GALLERY, PREVIEW }
 
 private data class PhotoItem(
     val id: String,
@@ -125,7 +128,9 @@ private fun VirtMakerApp() {
     val context = LocalContext.current
     var screen by remember { mutableStateOf(AppScreen.HOME) }
     var selectedPhoto by remember { mutableStateOf<PhotoItem?>(null) }
+    var selectedPhotoIsSaved by remember { mutableStateOf(false) }
     var importedPhotos by remember { mutableStateOf(loadImportedPhotoUris(context)) }
+    var createdPhotos by remember { mutableStateOf(loadCreatedPhotos(context)) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(AppConfig.MAX_IMPORTED_PHOTOS)
@@ -147,24 +152,60 @@ private fun VirtMakerApp() {
         }
     }
 
+    val createPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val uriString = uri.toString()
+            val merged = (importedPhotos + uriString)
+                .distinct()
+                .takeLast(AppConfig.MAX_IMPORTED_PHOTOS)
+            importedPhotos = merged
+            saveImportedPhotoUris(context, merged)
+            selectedPhoto = PhotoItem(
+                id = uriString,
+                title = "НОВОЕ ФОТО",
+                subtitle = "Исходное фото",
+                uri = uriString
+            )
+            selectedPhotoIsSaved = false
+            screen = AppScreen.PREVIEW
+        }
+    }
+
     BackHandler(enabled = screen != AppScreen.HOME) {
         screen = when (screen) {
-            AppScreen.PREVIEW -> AppScreen.LIBRARY
-            AppScreen.LIBRARY -> AppScreen.HOME
+            AppScreen.PREVIEW -> if (selectedPhotoIsSaved) AppScreen.GALLERY else AppScreen.LIBRARY
+            AppScreen.GALLERY, AppScreen.LIBRARY -> AppScreen.HOME
             AppScreen.HOME -> AppScreen.HOME
+        }
+    }
+
+    val openTelegram = {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.TELEGRAM_URL)))
+        }.onFailure {
+            Toast.makeText(context, "Не удалось открыть Telegram", Toast.LENGTH_SHORT).show()
         }
     }
 
     when (screen) {
         AppScreen.HOME -> HomeScreen(
+            galleryPhotos = createdPhotos,
+            onCreatePhoto = {
+                createPhotoPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
             onOpenLibrary = { screen = AppScreen.LIBRARY },
-            onOpenTelegram = {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.TELEGRAM_URL)))
-                }.onFailure {
-                    Toast.makeText(context, "Не удалось открыть Telegram", Toast.LENGTH_SHORT).show()
-                }
-            }
+            onOpenGallery = { screen = AppScreen.GALLERY },
+            onOpenTelegram = openTelegram
         )
 
         AppScreen.LIBRARY -> PhotoLibraryScreen(
@@ -179,9 +220,20 @@ private fun VirtMakerApp() {
                 selectedPhoto = PhotoItem(
                     id = uri,
                     title = "МОЁ ФОТО",
-                    subtitle = "Импортировано из галереи",
+                    subtitle = "Исходное фото из галереи",
                     uri = uri
                 )
+                selectedPhotoIsSaved = false
+                screen = AppScreen.PREVIEW
+            }
+        )
+
+        AppScreen.GALLERY -> GalleryScreen(
+            photos = createdPhotos,
+            onBack = { screen = AppScreen.HOME },
+            onSelectPhoto = { photo ->
+                selectedPhoto = photo
+                selectedPhotoIsSaved = true
                 screen = AppScreen.PREVIEW
             }
         )
@@ -189,13 +241,20 @@ private fun VirtMakerApp() {
         AppScreen.PREVIEW -> selectedPhoto?.let { photo ->
             PhotoPreviewScreen(
                 photo = photo,
-                onBack = { screen = AppScreen.LIBRARY },
-                onContinue = {
-                    Toast.makeText(
-                        context,
-                        "Импорт работает. Редактор будет следующим этапом.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                isSaved = selectedPhotoIsSaved,
+                onBack = {
+                    screen = if (selectedPhotoIsSaved) AppScreen.GALLERY else AppScreen.LIBRARY
+                },
+                onSave = {
+                    runCatching {
+                        savePhotoToGallery(context, photo.uri ?: error("No photo URI"))
+                        createdPhotos = loadCreatedPhotos(context)
+                        selectedPhotoIsSaved = true
+                        screen = AppScreen.GALLERY
+                        Toast.makeText(context, "Копия сохранена в галерею VirtMaker", Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        Toast.makeText(context, "Не удалось сохранить фото", Toast.LENGTH_LONG).show()
+                    }
                 }
             )
         } ?: run { screen = AppScreen.LIBRARY }
@@ -204,7 +263,10 @@ private fun VirtMakerApp() {
 
 @Composable
 private fun HomeScreen(
+    galleryPhotos: List<PhotoItem>,
+    onCreatePhoto: () -> Unit,
     onOpenLibrary: () -> Unit,
+    onOpenGallery: () -> Unit,
     onOpenTelegram: () -> Unit
 ) {
     Column(
@@ -213,69 +275,157 @@ private fun HomeScreen(
             .background(Background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp)
-            .padding(top = 62.dp, bottom = 22.dp)
+            .padding(horizontal = 22.dp)
+            .padding(top = 24.dp, bottom = 14.dp)
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "VirtMaker",
+                    color = TextPrimary,
+                    fontSize = 42.sp,
+                    lineHeight = 46.sp,
+                    letterSpacing = (-1.8).sp,
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    text = "by Fat Matilda",
+                    modifier = Modifier.clickable(onClick = onOpenTelegram),
+                    color = Accent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.3.sp
+                )
+            }
+            RoundIconButton(
+                onClick = onOpenTelegram,
+                icon = {
+                    Icon(
+                        Icons.AutoMirrored.Outlined.Send,
+                        contentDescription = "Telegram Fat Matilda",
+                        tint = TextMuted,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
         Text(
-            text = "VirtMaker",
-            color = TextPrimary,
-            fontSize = 44.sp,
-            lineHeight = 48.sp,
-            letterSpacing = (-1.8).sp,
-            fontWeight = FontWeight.Black
+            text = "Создавай свои фото в virt-стиле — добавляй текст, фактуры и эффекты.",
+            color = TextMuted,
+            fontSize = 13.sp,
+            lineHeight = 19.sp
         )
 
-        Spacer(Modifier.height(17.dp))
-
-        Text(
-            text = "Приложение для создания авторских фото в virt-стиле — с текстом, фактурами и эффектами.",
+        Spacer(Modifier.height(25.dp))
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onOpenLibrary),
-            color = TextMuted,
-            fontSize = 14.sp,
-            lineHeight = 21.sp
-        )
+                .clickable(onClick = onOpenGallery),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "ГАЛЕРЕЯ",
+                color = TextPrimary,
+                fontSize = 12.sp,
+                letterSpacing = 1.5.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                "${galleryPhotos.size} ФОТО  ·  ОТКРЫТЬ",
+                color = Accent,
+                fontSize = 9.sp,
+                letterSpacing = 0.8.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+
+        if (galleryPhotos.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(112.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Surface)
+                    .border(1.dp, Color(0xFF29272E), RoundedCornerShape(18.dp))
+                    .clickable(onClick = onOpenGallery)
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Outlined.Collections,
+                        contentDescription = null,
+                        tint = Accent,
+                        modifier = Modifier.size(25.dp)
+                    )
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        "Здесь будут храниться фото, сохранённые в VirtMaker",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            PhotoGrid(
+                photos = galleryPhotos.take(2),
+                onPhotoClick = { onOpenGallery() }
+            )
+        }
 
         Spacer(Modifier.weight(1f))
 
-        TelegramLink(onClick = onOpenTelegram)
-    }
-}
+        Button(
+            onClick = onCreatePhoto,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(58.dp),
+            shape = RoundedCornerShape(17.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Accent,
+                contentColor = Background
+            )
+        ) {
+            Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "СОЗДАТЬ ФОТО",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.1.sp
+            )
+        }
 
-@Composable
-private fun TelegramLink(onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Accent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 17.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Outlined.Send,
-            contentDescription = null,
-            tint = Background,
-            modifier = Modifier.size(19.dp)
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            "TELEGRAM",
-            color = Background,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 1.1.sp
-        )
-        Spacer(Modifier.width(9.dp))
-        Text(
-            "@FatMatilda",
-            color = Background,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-        )
+        Spacer(Modifier.height(10.dp))
+
+        Button(
+            onClick = onOpenLibrary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp),
+            shape = RoundedCornerShape(17.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = SurfaceRaised,
+                contentColor = TextPrimary
+            )
+        ) {
+            Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(9.dp))
+            Text(
+                "РЕДАКТИРОВАТЬ ФОТО",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp
+            )
+        }
     }
 }
 
@@ -300,18 +450,18 @@ private fun PhotoLibraryScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             RoundIconButton(onClick = onBack, icon = {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Назад", tint = TextPrimary)
             })
             Spacer(Modifier.width(15.dp))
             Column {
                 Text(
-                    "ВЫБОР ФОТО",
+                    "РЕДАКТИРОВАТЬ ФОТО",
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 17.sp,
-                    letterSpacing = 1.8.sp
+                    fontSize = 15.sp,
+                    letterSpacing = 1.25.sp
                 )
-                Text("Выбери фото или импортируй своё", color = TextMuted, fontSize = 11.sp)
+                Text("Только твои исходные фотографии", color = TextMuted, fontSize = 11.sp)
             }
         }
 
@@ -323,28 +473,19 @@ private fun PhotoLibraryScreen(
                 .padding(bottom = 26.dp)
         ) {
             Spacer(Modifier.height(12.dp))
-            Text(
-                "НАЧНИ С ФОТОГРАФИИ",
-                color = TextMuted,
-                fontSize = 10.sp,
-                letterSpacing = 1.8.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(13.dp))
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(21.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(Accent)
                     .clickable(onClick = onImport)
-                    .padding(horizontal = 18.dp, vertical = 19.dp),
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(15.dp))
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0x28FFFFFF)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -352,21 +493,21 @@ private fun PhotoLibraryScreen(
                         Icons.Outlined.AddPhotoAlternate,
                         contentDescription = null,
                         tint = Background,
-                        modifier = Modifier.size(25.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(13.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Импортировать своё фото",
+                        "ИМПОРТИРОВАТЬ ИЗ ГАЛЕРЕИ",
                         color = Background,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 13.sp,
-                        letterSpacing = 0.4.sp
+                        fontSize = 12.sp,
+                        letterSpacing = 0.25.sp
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Выбери изображение из галереи",
+                        "Загрузи своё исходное фото",
                         color = Background.copy(alpha = 0.72f),
                         fontSize = 10.sp
                     )
@@ -374,30 +515,145 @@ private fun PhotoLibraryScreen(
                 Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, tint = Background)
             }
 
-            if (importedPhotoUris.isNotEmpty()) {
-                Spacer(Modifier.height(28.dp))
-                SectionHeading("ТВОИ ФОТО", "${importedPhotoUris.size} ДОБАВЛЕНО")
-                Spacer(Modifier.height(13.dp))
+            Spacer(Modifier.height(25.dp))
+            SectionHeading("ТВОИ ИСХОДНЫЕ ФОТО", "${importedPhotoUris.size} ФОТО")
+            Spacer(Modifier.height(13.dp))
+
+            if (importedPhotoUris.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Surface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            Icons.Outlined.Image,
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(Modifier.height(9.dp))
+                        Text(
+                            "Пока нет исходных фото",
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            "Импортируй фотографию из галереи телефона, и она появится здесь.",
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
                 PhotoGrid(
                     photos = importedPhotoUris.mapIndexed { index, uri ->
                         PhotoItem(
                             id = uri,
                             title = "МОЁ ФОТО ${index + 1}",
-                            subtitle = "Импортировано из галереи",
+                            subtitle = "Исходное фото",
                             uri = uri
                         )
                     },
                     onPhotoClick = { onSelectImported(it.uri.orEmpty()) }
                 )
             }
+        }
+    }
+}
 
-            Spacer(Modifier.height(22.dp))
-            Text(
-                "Импортированные фотографии останутся в этом списке на устройстве.",
-                color = TextMuted,
-                fontSize = 10.sp,
-                lineHeight = 15.sp
-            )
+@Composable
+private fun GalleryScreen(
+    photos: List<PhotoItem>,
+    onBack: () -> Unit,
+    onSelectPhoto: (PhotoItem) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RoundIconButton(onClick = onBack, icon = {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Назад", tint = TextPrimary)
+            })
+            Spacer(Modifier.width(15.dp))
+            Column {
+                Text(
+                    "ГАЛЕРЕЯ",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp,
+                    letterSpacing = 1.8.sp
+                )
+                Text("${photos.size} сохранённых фото", color = TextMuted, fontSize = 11.sp)
+            }
+        }
+
+        if (photos.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 24.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Surface),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        Icons.Outlined.Collections,
+                        contentDescription = null,
+                        tint = Accent,
+                        modifier = Modifier.size(34.dp)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Галерея пока пуста",
+                        color = TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Сохраняй сюда фотографии из VirtMaker — они останутся на устройстве.",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                Spacer(Modifier.height(10.dp))
+                PhotoGrid(photos = photos, onPhotoClick = onSelectPhoto)
+            }
         }
     }
 }
@@ -554,8 +810,9 @@ private fun ImportedPhotoArtwork(
 @Composable
 private fun PhotoPreviewScreen(
     photo: PhotoItem,
+    isSaved: Boolean,
     onBack: () -> Unit,
-    onContinue: () -> Unit
+    onSave: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -568,11 +825,17 @@ private fun PhotoPreviewScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             RoundIconButton(onClick = onBack, icon = {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Назад", tint = TextPrimary)
             })
             Spacer(Modifier.width(14.dp))
             Column {
-                Text("ФОТО ВЫБРАНО", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.3.sp)
+                Text(
+                    if (isSaved) "ГАЛЕРЕЯ VIRTMAKER" else "ИСХОДНОЕ ФОТО",
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.15.sp
+                )
                 Text(photo.title, color = TextMuted, fontSize = 10.sp)
             }
         }
@@ -589,7 +852,7 @@ private fun PhotoPreviewScreen(
         }
         Spacer(Modifier.height(18.dp))
         Text(
-            "ГОТОВО К СЛЕДУЮЩЕМУ ШАГУ",
+            if (isSaved) "СОХРАНЕНО НА УСТРОЙСТВЕ" else "ФОТО ВЫБРАНО",
             color = Accent,
             fontSize = 10.sp,
             letterSpacing = 1.6.sp,
@@ -597,21 +860,32 @@ private fun PhotoPreviewScreen(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Фотография выбрана. На следующем этапе здесь появится редактор текста, шрифтов и эффектов.",
+            if (isSaved) {
+                "Эта фотография сохранена в галерее VirtMaker."
+            } else {
+                "Выбранное исходное фото можно сохранить в локальную галерею VirtMaker. Полноценные инструменты обработки появятся отдельно."
+            },
             color = TextMuted,
             fontSize = 12.sp,
             lineHeight = 18.sp
         )
-        Spacer(Modifier.height(15.dp))
-        Button(
-            onClick = onContinue,
-            modifier = Modifier.fillMaxWidth().height(54.dp),
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Background)
-        ) {
-            Icon(Icons.Outlined.Collections, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(9.dp))
-            Text("ПРОДОЛЖИТЬ", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, letterSpacing = 1.sp)
+        if (!isSaved) {
+            Spacer(Modifier.height(15.dp))
+            Button(
+                onClick = onSave,
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Background)
+            ) {
+                Icon(Icons.Outlined.Collections, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(9.dp))
+                Text(
+                    "СОХРАНИТЬ В ГАЛЕРЕЮ",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 12.sp,
+                    letterSpacing = 0.8.sp
+                )
+            }
         }
         Spacer(Modifier.height(5.dp))
     }
@@ -631,6 +905,49 @@ private fun RoundIconButton(
         contentAlignment = Alignment.Center
     ) {
         icon()
+    }
+}
+
+private fun loadCreatedPhotos(context: Context): List<PhotoItem> {
+    val directory = File(context.filesDir, "created_photos")
+    return directory.listFiles()
+        ?.filter { it.isFile && it.length() > 0L }
+        ?.sortedByDescending { it.lastModified() }
+        ?.map { file ->
+            val uri = Uri.fromFile(file).toString()
+            PhotoItem(
+                id = file.absolutePath,
+                title = file.nameWithoutExtension,
+                subtitle = "Сохранено в VirtMaker",
+                uri = uri
+            )
+        }
+        .orEmpty()
+}
+
+private fun savePhotoToGallery(context: Context, uriString: String): File {
+    val sourceUri = Uri.parse(uriString)
+    val extension = MimeTypeMap.getSingleton()
+        .getExtensionFromMimeType(context.contentResolver.getType(sourceUri))
+        ?.lowercase()
+        ?.takeIf { it in setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "avif") }
+        ?: "jpg"
+    val directory = File(context.filesDir, "created_photos")
+    check(directory.exists() || directory.mkdirs()) { "Cannot create gallery directory" }
+
+    val destination = File(directory, "virtmaker_${System.currentTimeMillis()}.$extension")
+    try {
+        val input = context.contentResolver.openInputStream(sourceUri)
+            ?: error("Cannot open selected photo")
+        input.use { source ->
+            FileOutputStream(destination).use { output ->
+                source.copyTo(output)
+            }
+        }
+        return destination
+    } catch (error: Exception) {
+        destination.delete()
+        throw error
     }
 }
 
