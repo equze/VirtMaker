@@ -64,7 +64,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,21 +86,7 @@ private data class PhotoItem(
     val id: String,
     val title: String,
     val subtitle: String,
-    val drawableRes: Int? = null,
     val uri: String? = null
-)
-
-private val builtInPhotos = listOf(
-    PhotoItem("sample_01", "REFERENCE 01", "Встроенная коллекция", R.drawable.library_01),
-    PhotoItem("sample_02", "REFERENCE 02", "Встроенная коллекция", R.drawable.library_02),
-    PhotoItem("sample_03", "REFERENCE 03", "Встроенная коллекция", R.drawable.library_03),
-    PhotoItem("sample_04", "REFERENCE 04", "Встроенная коллекция", R.drawable.library_04),
-    PhotoItem("sample_05", "REFERENCE 05", "Встроенная коллекция", R.drawable.library_05),
-    PhotoItem("sample_06", "REFERENCE 06", "Встроенная коллекция", R.drawable.library_06),
-    PhotoItem("sample_07", "REFERENCE 07", "Встроенная коллекция", R.drawable.library_07),
-    PhotoItem("sample_08", "REFERENCE 08", "Встроенная коллекция", R.drawable.library_08),
-    PhotoItem("sample_09", "REFERENCE 09", "Встроенная коллекция", R.drawable.library_09),
-    PhotoItem("sample_10", "REFERENCE 10", "Встроенная коллекция", R.drawable.library_10)
 )
 
 class MainActivity : ComponentActivity() {
@@ -190,10 +175,6 @@ private fun VirtMakerApp() {
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
             },
-            onSelectBuiltIn = { photo ->
-                selectedPhoto = photo
-                screen = AppScreen.PREVIEW
-            },
             onSelectImported = { uri ->
                 selectedPhoto = PhotoItem(
                     id = uri,
@@ -232,186 +213,33 @@ private fun HomeScreen(
             .background(Background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp)
-            .padding(top = 18.dp, bottom = 28.dp)
+            .padding(horizontal = 24.dp)
+            .padding(top = 62.dp, bottom = 22.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(Accent),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "V",
-                    color = Background,
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Black
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(
-                    "VIRT MAKER",
-                    color = TextPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 3.2.sp
-                )
-                Text(
-                    "PHOTO STUDIO",
-                    color = TextMuted,
-                    fontSize = 9.sp,
-                    letterSpacing = 2.4.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            Box(
-                modifier = Modifier
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(Accent)
-            )
-        }
-
-        Spacer(Modifier.height(32.dp))
-
         Text(
-            text = "MAKE IT\nYOURS.",
+            text = "VirtMaker",
             color = TextPrimary,
-            fontSize = 47.sp,
+            fontSize = 44.sp,
             lineHeight = 48.sp,
-            letterSpacing = (-1.6).sp,
+            letterSpacing = (-1.8).sp,
             fontWeight = FontWeight.Black
         )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = "Create images with a different feeling.",
-            color = TextMuted,
-            fontSize = 14.sp,
-            lineHeight = 20.sp
-        )
-
-        Spacer(Modifier.height(22.dp))
-
-        TelegramLink(onClick = onOpenTelegram)
-
-        Spacer(Modifier.height(25.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(0.88f)
-                .clip(RoundedCornerShape(26.dp))
-                .background(Surface)
-                .clickable(onClick = onOpenLibrary)
-        ) {
-            Image(
-                painter = painterResource(R.drawable.library_01),
-                contentDescription = "Virt Maker photo preview",
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color(0x16000000),
-                            0.38f to Color(0x22000000),
-                            1f to Color(0xE6000000)
-                        )
-                    )
-            )
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(20.dp)
-            ) {
-                Text(
-                    "01 / PHOTO EDITOR",
-                    color = Color.White.copy(alpha = 0.78f),
-                    fontSize = 10.sp,
-                    letterSpacing = 2.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(21.dp)
-            ) {
-                Text(
-                    "ТВОЁ ФОТО.\nТВОЯ АТМОСФЕРА.",
-                    color = Color.White,
-                    fontSize = 25.sp,
-                    lineHeight = 29.sp,
-                    letterSpacing = (-0.4).sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Spacer(Modifier.height(9.dp))
-                Text(
-                    "Ретро-текстуры · Текст · Искажения",
-                    color = Color.White.copy(alpha = 0.73f),
-                    fontSize = 11.sp,
-                    letterSpacing = 0.3.sp
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(18.dp)
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(Accent),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
-                    contentDescription = "Open photo editor",
-                    tint = Background
-                )
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        Button(
-            onClick = onOpenLibrary,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(58.dp),
-            shape = RoundedCornerShape(17.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Accent,
-                contentColor = Background
-            ),
-            contentPadding = PaddingValues(horizontal = 20.dp)
-        ) {
-            Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(19.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "РЕДАКТИРОВАТЬ ФОТО",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.1.sp
-            )
-            Spacer(Modifier.weight(1f))
-            Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
-        }
 
         Spacer(Modifier.height(17.dp))
+
         Text(
-            "ФОТО  ·  9:16  ·  СОЗДАНО НА ТЕЛЕФОНЕ",
-            modifier = Modifier.fillMaxWidth(),
+            text = "Приложение для создания авторских фото в virt-стиле — с текстом, фактурами и эффектами.",
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenLibrary),
             color = TextMuted,
-            fontSize = 9.sp,
-            letterSpacing = 1.45.sp,
-            textAlign = TextAlign.Center
+            fontSize = 14.sp,
+            lineHeight = 21.sp
         )
+
+        Spacer(Modifier.weight(1f))
+
+        TelegramLink(onClick = onOpenTelegram)
     }
 }
 
@@ -419,33 +247,34 @@ private fun HomeScreen(
 private fun TelegramLink(onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(Surface)
-            .border(1.dp, Color(0xFF29272E), RoundedCornerShape(50))
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Accent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 15.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 20.dp, vertical = 17.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Outlined.Send,
             contentDescription = null,
-            tint = Accent,
-            modifier = Modifier.size(17.dp)
+            tint = Background,
+            modifier = Modifier.size(19.dp)
         )
-        Spacer(Modifier.width(9.dp))
+        Spacer(Modifier.width(10.dp))
         Text(
-            "TELEGRAM CHANNEL",
-            color = TextPrimary,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.3.sp
+            "TELEGRAM",
+            color = Background,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 1.1.sp
         )
         Spacer(Modifier.width(9.dp))
         Text(
             "@FatMatilda",
-            color = Accent,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold
+            color = Background,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
         )
     }
 }
@@ -455,7 +284,6 @@ private fun PhotoLibraryScreen(
     importedPhotoUris: List<String>,
     onBack: () -> Unit,
     onImport: () -> Unit,
-    onSelectBuiltIn: (PhotoItem) -> Unit,
     onSelectImported: (String) -> Unit
 ) {
     Column(
@@ -530,7 +358,7 @@ private fun PhotoLibraryScreen(
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "ИМПОРТИРОВАТЬ СВОИ ФОТО",
+                        "Импортировать своё фото",
                         color = Background,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 13.sp,
@@ -538,7 +366,7 @@ private fun PhotoLibraryScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Выбери одно или несколько изображений",
+                        "Выбери изображение из галереи",
                         color = Background.copy(alpha = 0.72f),
                         fontSize = 10.sp
                     )
@@ -562,11 +390,6 @@ private fun PhotoLibraryScreen(
                     onPhotoClick = { onSelectImported(it.uri.orEmpty()) }
                 )
             }
-
-            Spacer(Modifier.height(29.dp))
-            SectionHeading("ВСТРОЕННАЯ КОЛЛЕКЦИЯ", "${builtInPhotos.size} ФОТО")
-            Spacer(Modifier.height(13.dp))
-            PhotoGrid(photos = builtInPhotos, onPhotoClick = onSelectBuiltIn)
 
             Spacer(Modifier.height(22.dp))
             Text(
@@ -691,14 +514,7 @@ private fun PhotoArtwork(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
-    if (photo.drawableRes != null) {
-        Image(
-            painter = painterResource(photo.drawableRes),
-            contentDescription = photo.title,
-            modifier = modifier,
-            contentScale = contentScale
-        )
-    } else if (photo.uri != null) {
+    if (photo.uri != null) {
         ImportedPhotoArtwork(photo.uri, modifier, contentScale)
     } else {
         Box(modifier.background(SurfaceRaised))
