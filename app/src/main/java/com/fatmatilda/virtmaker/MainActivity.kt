@@ -15,6 +15,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import kotlin.math.roundToInt
 import androidx.activity.ComponentActivity
@@ -561,25 +562,26 @@ private fun SourcesScreen(
             subtitle = "Твои фотографии для работы",
             onBack = onBack
         )
-        Spacer(Modifier.height(18.dp))
-        OptionButton(
-            title = "ИМПОРТИРОВАТЬ С ТЕЛЕФОНА",
-            subtitle = "Добавить новое исходное фото",
-            onClick = onImport,
-            primary = true
-        )
         Spacer(Modifier.height(22.dp))
-        SectionHeading("ТВОИ ФОТО", "${photoUris.size}")
-        Spacer(Modifier.height(12.dp))
         if (photoUris.isEmpty()) {
-            EmptyState(
-                icon = {
-                    Icon(Icons.Outlined.Image, contentDescription = null, tint = Accent, modifier = Modifier.size(30.dp))
-                },
-                title = "Исходников пока нет",
-                subtitle = "Импортируй фото с телефона, и оно появится в этом списке."
+            Text(
+                text = "Исходников пока нет",
+                modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+                color = TextMuted,
+                fontSize = 14.sp,
+                lineHeight = 21.sp,
+                textAlign = TextAlign.Center
             )
         } else {
+            OptionButton(
+                title = "ИМПОРТИРОВАТЬ С ТЕЛЕФОНА",
+                subtitle = "Добавить новое исходное фото",
+                onClick = onImport,
+                primary = true
+            )
+            Spacer(Modifier.height(22.dp))
+            SectionHeading("ТВОИ ФОТО", "${photoUris.size}")
+            Spacer(Modifier.height(12.dp))
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -1281,12 +1283,22 @@ private fun exportPhotoToDownloads(
     }
 }
 
+private fun openImageInputStream(context: Context, uri: Uri): java.io.InputStream? {
+    return when (uri.scheme) {
+        "file" -> uri.path?.let { FileInputStream(File(it)) }
+        else -> context.contentResolver.openInputStream(uri)
+    }
+}
+
 private fun decodeBitmapForExport(context: Context, uri: Uri, maxDimension: Int): Bitmap {
-    val resolver = context.contentResolver
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    val boundsInput = openImageInputStream(context, uri)
         ?: error("Не удалось открыть исходное фото")
-    check(bounds.outWidth > 0 && bounds.outHeight > 0) { "Файл не является поддерживаемым изображением" }
+    // Bounds-only decoding returns null by design; check the dimensions instead.
+    boundsInput.use { BitmapFactory.decodeStream(it, null, bounds) }
+    check(bounds.outWidth > 0 && bounds.outHeight > 0) {
+        "Не удалось прочитать размеры изображения или формат не поддерживается"
+    }
 
     var sampleSize = 1
     while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxDimension * 2) {
@@ -1297,7 +1309,9 @@ private fun decodeBitmapForExport(context: Context, uri: Uri, maxDimension: Int)
         inSampleSize = sampleSize
         inPreferredConfig = Bitmap.Config.ARGB_8888
     }
-    val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+    val decodedInput = openImageInputStream(context, uri)
+        ?: error("Не удалось повторно открыть исходное фото")
+    val decoded = decodedInput.use { BitmapFactory.decodeStream(it, null, options) }
         ?: error("Не удалось декодировать исходное фото")
     val longestSide = maxOf(decoded.width, decoded.height)
     if (longestSide <= maxDimension) return decoded
