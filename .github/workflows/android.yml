@@ -42,8 +42,22 @@ jobs:
         with:
           gradle-version: '8.13'
 
+      # Reuse a persistent debug keystore: APKs from this run onward can update
+      # each other without Android rejecting a changed debug signing certificate.
+      - name: Restore persistent debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: virtmaker-debug-signing-key-v1
+
       - name: Build debug APK
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
+        run: gradle --no-daemon --stacktrace -PbuildNumber="${GITHUB_RUN_NUMBER}" :app:assembleDebug
+
+      - name: Verify debug signing key is present
+        run: |
+          test -s "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" \
+            -storepass android -alias androiddebugkey >/dev/null
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -129,7 +143,7 @@ jobs:
             --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 \
             -F "chat_id=${TELEGRAM_CHAT_ID}" \
             -F "document=@app/build/outputs/apk/debug/app-debug.apk;type=application/vnd.android.package-archive" \
-            -F "caption=VirtMaker APK · ${GITHUB_SHA:0:7}" \
+            -F "caption=VirtMaker v0.1.${GITHUB_RUN_NUMBER} APK · ${GITHUB_SHA:0:7}" \
             "${api}/sendDocument")"
 
           jq -e '.ok == true and (.result.document.file_id | type == "string")' <<<"${send_result}" >/dev/null
