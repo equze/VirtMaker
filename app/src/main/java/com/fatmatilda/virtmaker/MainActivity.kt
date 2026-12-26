@@ -553,7 +553,7 @@ private fun HomeScreen(
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
         ) {
             Text(
-                "ЖИРНАЯ МАТИЛЬДА",
+                "Жирная Матильда",
                 color = TextMuted,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Medium,
