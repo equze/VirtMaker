@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val buildNumber = providers.gradleProperty("buildNumber")
+    .orNull
+    ?.toIntOrNull()
+    ?.coerceAtLeast(1) ?: 1
+
 android {
     namespace = "com.fatmatilda.virtmaker"
     compileSdk = 36
@@ -12,8 +17,8 @@ android {
         applicationId = "com.fatmatilda.virtmaker"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = buildNumber
+        versionName = "0.1.$buildNumber"
 
         vectorDrawables {
             useSupportLibrary = true
