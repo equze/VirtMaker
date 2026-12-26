@@ -42,7 +42,8 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
+    // Compose 1.11.4 remains compatible with compileSdk 36 and AGP 8.13.x.
+    val composeBom = platform("androidx.compose:compose-bom:2026.06.01")
     implementation(composeBom)
 
     implementation("androidx.activity:activity-compose:1.12.4")
