@@ -865,7 +865,7 @@ private fun EmptyState(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .weight(1f)
+            .height(230.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(Surface)
             .border(1.dp, Color(0xFF29272E), RoundedCornerShape(20.dp)),
