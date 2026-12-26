@@ -768,10 +768,21 @@ private fun PhotoEditorScreen(
     onExport: (String, ExportQuality, TextOverlaySettings) -> Unit
 ) {
     var showExportDialog by remember(photoUri) { mutableStateOf(false) }
-    var showTextEditor by remember(photoUri) { mutableStateOf(false) }
+    var showTextInput by remember(photoUri) { mutableStateOf(false) }
     var fileName by remember(photoUri) { mutableStateOf("VirtMaker_photo") }
     var selectedQuality by remember(photoUri) { mutableStateOf(ExportQuality.P1080) }
     var textOverlay by remember(photoUri) { mutableStateOf(TextOverlaySettings()) }
+    val textFocusRequester = remember(photoUri) { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(showTextInput) {
+        if (showTextInput) {
+            textFocusRequester.requestFocus()
+            keyboardController?.show()
+        } else {
+            keyboardController?.hide()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -779,8 +790,8 @@ private fun PhotoEditorScreen(
             .background(Background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 18.dp)
-            .padding(top = 12.dp, bottom = 18.dp)
+            .padding(horizontal = 14.dp)
+            .padding(top = 10.dp, bottom = 10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -796,7 +807,7 @@ private fun PhotoEditorScreen(
                     )
                 }
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Text(
                 "РЕДАКТОР",
                 modifier = Modifier.weight(1f),
@@ -818,12 +829,12 @@ private fun PhotoEditorScreen(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(Surface),
             contentAlignment = Alignment.Center
         ) {
@@ -832,207 +843,252 @@ private fun PhotoEditorScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Fit
             )
+
             if (textOverlay.text.isNotBlank()) {
-                Text(
-                    text = textOverlay.text,
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.9f)
-                        .align(Alignment.Center)
-                        .graphicsLayer { rotationZ = textOverlay.rotationDegrees },
-                    style = TextStyle(
-                        color = textOverlay.color.compose,
-                        fontSize = textOverlay.sizeSp.sp,
-                        lineHeight = (textOverlay.sizeSp * 1.12f).sp,
-                        fontFamily = textOverlay.font.composeFamily,
-                        fontWeight = textOverlay.font.weight,
-                        textAlign = TextAlign.Center,
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.9f),
-                            offset = Offset(1.5f, 2f),
-                            blurRadius = 4f
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = textOverlay.offsetXFraction * size.width
+                            translationY = textOverlay.offsetYFraction * size.height
+                            scaleX = textOverlay.scale
+                            scaleY = textOverlay.scale
+                            rotationZ = textOverlay.rotationDegrees
+                        }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoomChange, rotationChange ->
+                                val width = size.width.coerceAtLeast(1).toFloat()
+                                val height = size.height.coerceAtLeast(1).toFloat()
+                                textOverlay = textOverlay.copy(
+                                    offsetXFraction = (textOverlay.offsetXFraction + pan.x / width)
+                                        .coerceIn(-0.48f, 0.48f),
+                                    offsetYFraction = (textOverlay.offsetYFraction + pan.y / height)
+                                        .coerceIn(-0.48f, 0.48f),
+                                    scale = (textOverlay.scale * zoomChange).coerceIn(0.35f, 4f),
+                                    rotationDegrees = (textOverlay.rotationDegrees + rotationChange)
+                                        .coerceIn(-180f, 180f)
+                                )
+                            }
+                        }
+                        .clickable { showTextInput = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = textOverlay.text,
+                        modifier = Modifier.fillMaxWidth(0.9f),
+                        style = TextStyle(
+                            color = Color(textOverlay.colorArgb),
+                            fontSize = (textOverlay.sizeSp * textOverlay.scale).sp,
+                            lineHeight = (textOverlay.sizeSp * textOverlay.scale * 1.12f).sp,
+                            fontFamily = if (textOverlay.monospace) FontFamily.Monospace else textOverlay.font.composeFamily,
+                            fontWeight = if (textOverlay.bold) FontWeight.Bold else textOverlay.font.weight,
+                            fontStyle = if (textOverlay.italic) FontStyle.Italic else FontStyle.Normal,
+                            textDecoration = overlayTextDecoration(textOverlay),
+                            textAlign = TextAlign.Center,
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.9f),
+                                offset = Offset(1.5f, 2f),
+                                blurRadius = 4f
+                            )
                         )
                     )
+                }
+            } else {
+                Text(
+                    "Текст появится здесь",
+                    color = TextMuted.copy(alpha = 0.72f),
+                    fontSize = 12.sp
                 )
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Button(
-            onClick = { showTextEditor = true },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = SurfaceRaised,
-                contentColor = TextPrimary
-            )
+
+        Spacer(Modifier.height(10.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Surface)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (textOverlay.text.isBlank()) "ДОБАВИТЬ ТЕКСТ" else "ИЗМЕНИТЬ ТЕКСТ",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = {
+                        if (textOverlay.text.isBlank()) {
+                            textOverlay = textOverlay.copy(text = "")
+                        }
+                        showTextInput = true
+                    },
+                    modifier = Modifier.weight(1f).height(42.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Accent,
+                        contentColor = Background
+                    )
+                ) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        if (textOverlay.text.isBlank()) "СОЗДАТЬ ТЕКСТ" else "ИЗМЕНИТЬ ТЕКСТ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.35.sp
+                    )
+                }
+                if (textOverlay.text.isNotBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        onClick = { textOverlay = TextOverlaySettings() },
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Text("УДАЛИТЬ", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (textOverlay.text.isNotBlank()) {
+                Text(
+                    "ШРИФТ",
+                    color = TextMuted,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.sp
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OverlayFont.values().forEach { font ->
+                        TextStyleToggle(
+                            label = font.label,
+                            selected = textOverlay.font == font && !textOverlay.monospace,
+                            onClick = {
+                                textOverlay = textOverlay.copy(font = font, monospace = false)
+                            }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ColorWheelPicker(
+                        selectedColorArgb = textOverlay.colorArgb,
+                        onColorSelected = { color ->
+                            textOverlay = textOverlay.copy(colorArgb = color)
+                        }
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "ЦВЕТ",
+                            color = TextMuted,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp
+                        )
+                        Text(
+                            "Коснись круга, чтобы выбрать оттенок",
+                            color = TextMuted,
+                            fontSize = 8.sp,
+                            lineHeight = 11.sp
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        TextStyleToggle("U", textOverlay.underline) {
+                            textOverlay = textOverlay.copy(underline = !textOverlay.underline)
+                        }
+                        TextStyleToggle("B", textOverlay.bold) {
+                            textOverlay = textOverlay.copy(bold = !textOverlay.bold)
+                        }
+                        TextStyleToggle("M", textOverlay.monospace) {
+                            textOverlay = textOverlay.copy(monospace = !textOverlay.monospace)
+                        }
+                        TextStyleToggle("S", textOverlay.strikeThrough) {
+                            textOverlay = textOverlay.copy(strikeThrough = !textOverlay.strikeThrough)
+                        }
+                        TextStyleToggle("I", textOverlay.italic) {
+                            textOverlay = textOverlay.copy(italic = !textOverlay.italic)
+                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "РАЗМЕР",
+                        color = TextMuted,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.8.sp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Slider(
+                        value = textOverlay.sizeSp,
+                        onValueChange = { textOverlay = textOverlay.copy(sizeSp = it) },
+                        valueRange = 12f..56f,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "${textOverlay.sizeSp.roundToInt()}",
+                        color = Accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    "Двумя пальцами на фото: перемещение · поворот · масштаб. Нажми на надпись, чтобы открыть клавиатуру.",
+                    color = TextMuted,
+                    fontSize = 8.sp,
+                    lineHeight = 11.sp
+                )
+            } else {
+                Text(
+                    "Добавь надпись, чтобы открыть панель шрифтов, цвета и форматирования.",
+                    color = TextMuted,
+                    fontSize = 9.sp,
+                    lineHeight = 13.sp
+                )
+            }
         }
-        Spacer(Modifier.height(9.dp))
-        Text(
-            "Надпись будет добавлена на фото при экспорте.",
-            color = TextMuted,
-            fontSize = 10.sp,
-            lineHeight = 15.sp
-        )
     }
 
-    if (showTextEditor) {
+    if (showTextInput) {
         AlertDialog(
-            onDismissRequest = { showTextEditor = false },
+            onDismissRequest = { showTextInput = false },
             title = {
                 Text(
-                    "РЕДАКТОР ТЕКСТА",
+                    "ТЕКСТ НА ФОТО",
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 0.8.sp
                 )
             },
             text = {
-                Column(
+                OutlinedTextField(
+                    value = textOverlay.text,
+                    onValueChange = { textOverlay = textOverlay.copy(text = it.take(500)) },
                     modifier = Modifier
-                        .heightIn(max = 470.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    OutlinedTextField(
-                        value = textOverlay.text,
-                        onValueChange = { textOverlay = textOverlay.copy(text = it.take(500)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 2,
-                        maxLines = 5,
-                        label = { Text("Твой текст") },
-                        placeholder = { Text("Напиши фразу для фото...") }
-                    )
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "РАЗМЕР",
-                            color = TextPrimary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.9.sp
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            "${textOverlay.sizeSp.roundToInt()} sp",
-                            color = Accent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Slider(
-                        value = textOverlay.sizeSp,
-                        onValueChange = { textOverlay = textOverlay.copy(sizeSp = it) },
-                        valueRange = 12f..56f
-                    )
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "ПОВОРОТ",
-                            color = TextPrimary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.9.sp
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            "${textOverlay.rotationDegrees.roundToInt()}°",
-                            color = Accent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Slider(
-                        value = textOverlay.rotationDegrees,
-                        onValueChange = { textOverlay = textOverlay.copy(rotationDegrees = it) },
-                        valueRange = -45f..45f
-                    )
-
-                    Text(
-                        "ШРИФТ",
-                        color = TextPrimary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.9.sp
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        OverlayFont.values().take(3).forEach { font ->
-                            TextButton(
-                                onClick = { textOverlay = textOverlay.copy(font = font) },
-                                contentPadding = PaddingValues(horizontal = 5.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    font.label,
-                                    color = if (textOverlay.font == font) Accent else TextMuted,
-                                    fontSize = 9.sp,
-                                    fontWeight = if (textOverlay.font == font) FontWeight.Bold else FontWeight.Normal
-                                )
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        OverlayFont.values().drop(3).forEach { font ->
-                            TextButton(
-                                onClick = { textOverlay = textOverlay.copy(font = font) },
-                                contentPadding = PaddingValues(horizontal = 5.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    font.label,
-                                    color = if (textOverlay.font == font) Accent else TextMuted,
-                                    fontSize = 9.sp,
-                                    fontWeight = if (textOverlay.font == font) FontWeight.Bold else FontWeight.Normal
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        "ЦВЕТ",
-                        color = TextPrimary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.9.sp
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OverlayColor.values().forEach { color ->
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(color.compose)
-                                    .border(
-                                        width = if (textOverlay.color == color) 2.dp else 1.dp,
-                                        color = if (textOverlay.color == color) Accent else TextMuted,
-                                        shape = CircleShape
-                                    )
-                                    .clickable {
-                                        textOverlay = textOverlay.copy(color = color)
-                                    }
-                            )
-                        }
-                    }
-                    Text(
-                        "Стиль по референсам: лаконичная надпись, контрастная тень и лёгкий наклон.",
-                        color = TextMuted,
-                        fontSize = 10.sp,
-                        lineHeight = 15.sp
-                    )
-                }
+                        .fillMaxWidth()
+                        .focusRequester(textFocusRequester),
+                    minLines = 2,
+                    maxLines = 6,
+                    label = { Text("Твой текст") },
+                    placeholder = { Text("Напиши что-нибудь...") }
+                )
             },
             confirmButton = {
                 Button(
-                    onClick = { showTextEditor = false },
+                    onClick = { showTextInput = false },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Accent,
                         contentColor = Background
@@ -1042,11 +1098,8 @@ private fun PhotoEditorScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    textOverlay = TextOverlaySettings()
-                    showTextEditor = false
-                }) {
-                    Text("СБРОСИТЬ", color = TextMuted)
+                TextButton(onClick = { showTextInput = false }) {
+                    Text("ОТМЕНА", color = TextMuted)
                 }
             },
             containerColor = Surface,
@@ -1133,6 +1186,83 @@ private fun PhotoEditorScreen(
             titleContentColor = TextPrimary,
             textContentColor = TextMuted
         )
+    }
+}
+
+@Composable
+private fun TextStyleToggle(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) Accent.copy(alpha = 0.2f) else SurfaceRaised),
+        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Accent else TextPrimary,
+            fontSize = 9.sp,
+            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun ColorWheelPicker(
+    selectedColorArgb: Int,
+    onColorSelected: (Int) -> Unit
+) {
+    androidx.compose.foundation.Canvas(
+        modifier = Modifier
+            .size(42.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { touch ->
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val angle = atan2(touch.y - center.y, touch.x - center.x)
+                    val hue = ((angle * 180f / PI.toFloat()) + 360f) % 360f
+                    val color = android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.82f, 1f))
+                    onColorSelected(color)
+                }
+            }
+    ) {
+        val wheel = Brush.sweepGradient(
+            listOf(
+                Color.Red,
+                Color.Yellow,
+                Color.Green,
+                Color.Cyan,
+                Color.Blue,
+                Color.Magenta,
+                Color.Red
+            )
+        )
+        drawCircle(
+            brush = wheel,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = size.minDimension * 0.28f)
+        )
+        drawCircle(
+            color = Color(selectedColorArgb),
+            radius = size.minDimension * 0.22f
+        )
+        drawCircle(
+            color = Color.White,
+            radius = size.minDimension * 0.22f,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+        )
+    }
+}
+
+private fun overlayTextDecoration(settings: TextOverlaySettings): TextDecoration {
+    return when {
+        settings.underline && settings.strikeThrough ->
+            TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+        settings.underline -> TextDecoration.Underline
+        settings.strikeThrough -> TextDecoration.LineThrough
+        else -> TextDecoration.None
     }
 }
 
