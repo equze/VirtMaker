@@ -10,6 +10,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.ColorMatrix as AndroidColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RectF
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -39,6 +42,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -53,6 +57,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,6 +92,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -97,6 +105,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -146,11 +155,29 @@ private enum class OverlayFont(
     val composeFamily: FontFamily,
     val weight: FontWeight
 ) {
+    ROBOTO_THIN("Roboto Thin", "sans-serif-thin", FontFamily.SansSerif, FontWeight.Thin),
     ROBOTO_LIGHT("Roboto Light", "sans-serif-light", FontFamily.SansSerif, FontWeight.Light),
     ROBOTO("Roboto", "sans-serif", FontFamily.SansSerif, FontWeight.Normal),
+    ROBOTO_MEDIUM("Roboto Medium", "sans-serif-medium", FontFamily.SansSerif, FontWeight.Medium),
+    ROBOTO_BOLD("Roboto Bold", "sans-serif", FontFamily.SansSerif, FontWeight.Bold),
+    ROBOTO_BLACK("Roboto Black", "sans-serif-black", FontFamily.SansSerif, FontWeight.Black),
+    ROBOTO_CONDENSED_LIGHT("Roboto Condensed Light", "sans-serif-condensed-light", FontFamily.SansSerif, FontWeight.Light),
     ROBOTO_CONDENSED("Roboto Condensed", "sans-serif-condensed", FontFamily.SansSerif, FontWeight.Normal),
+    ROBOTO_CONDENSED_MEDIUM("Roboto Condensed Medium", "sans-serif-condensed", FontFamily.SansSerif, FontWeight.Medium),
+    SANS_SERIF("Sans Serif", "sans-serif", FontFamily.SansSerif, FontWeight.Normal),
+    SANS_SERIF_SMALL_CAPS("Sans Serif Small Caps", "sans-serif-smallcaps", FontFamily.SansSerif, FontWeight.Normal),
     SERIF("Serif", "serif", FontFamily.Serif, FontWeight.Normal),
-    MONOSPACE("Monospace", "monospace", FontFamily.Monospace, FontWeight.Normal)
+    SERIF_MONOSPACE("Serif Monospace", "serif-monospace", FontFamily.Serif, FontWeight.Normal),
+    MONOSPACE("Monospace", "monospace", FontFamily.Monospace, FontWeight.Normal),
+    CASUAL("Casual", "casual", FontFamily.SansSerif, FontWeight.Normal),
+    CURSIVE("Cursive", "cursive", FontFamily.Serif, FontWeight.Normal)
+}
+
+private enum class TextColorTarget(val label: String) {
+    TEXT("Цвет текста"),
+    OUTLINE("Цвет обводки"),
+    SHADOW("Цвет тени"),
+    FRAME("Цвет рамки")
 }
 
 private data class TextOverlaySettings(
@@ -166,12 +193,23 @@ private data class TextOverlaySettings(
     val bold: Boolean = false,
     val monospace: Boolean = false,
     val strikeThrough: Boolean = false,
-    val italic: Boolean = false
+    val italic: Boolean = false,
+    val outlineWidth: Float = 0.7f,
+    val outlineColorArgb: Int = android.graphics.Color.BLACK,
+    val shadowBlur: Float = 3.5f,
+    val shadowOffsetX: Float = 0.5f,
+    val shadowOffsetY: Float = 1.7f,
+    val shadowColorArgb: Int = android.graphics.Color.argb(210, 0, 0, 0),
+    val frameWidth: Float = 0f,
+    val framePadding: Float = 8f,
+    val frameRadius: Float = 10f,
+    val frameColorArgb: Int = android.graphics.Color.WHITE
 )
 
 private data class ExportRequest(
     val fileName: String,
     val quality: ExportQuality,
+    val grayscaleStrength: Int,
     val textOverlay: TextOverlaySettings
 )
 
@@ -286,6 +324,7 @@ private fun VirtMakerApp() {
                 editorPhotoUri ?: error("No photo selected"),
                 request.fileName,
                 request.quality,
+                request.grayscaleStrength,
                 request.textOverlay
             )
             createdPhotoUris = loadCreatedPhotoUris(context)
@@ -397,8 +436,8 @@ private fun VirtMakerApp() {
             PhotoEditorScreen(
                 photoUri = uri,
                 onBack = { screen = editorReturnScreen },
-                onExport = { fileName, quality, textOverlay ->
-                    requestExport(ExportRequest(fileName, quality, textOverlay))
+                onExport = { fileName, quality, textOverlay, grayscaleStrength ->
+                    requestExport(ExportRequest(fileName, quality, grayscaleStrength, textOverlay))
                 }
             )
         } ?: run {
@@ -435,36 +474,15 @@ private fun HomeScreen(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "VirtMaker",
-                    color = TextPrimary,
-                    fontSize = 42.sp,
-                    lineHeight = 46.sp,
-                    letterSpacing = (-1.8).sp,
-                    fontWeight = FontWeight.Black
-                )
-                Text(
-                    text = "by Fat Matilda",
-                    modifier = Modifier.clickable(onClick = onOpenTelegram),
-                    color = Accent,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.3.sp
-                )
-            }
-            RoundIconButton(
-                onClick = onOpenTelegram,
-                modifier = Modifier.offset(y = 6.dp),
-                icon = {
-                    Image(
-                        painter = painterResource(R.drawable.ic_telegram_logo),
-                        contentDescription = "Telegram — канал Fat Matilda",
-                        modifier = Modifier.size(25.dp)
-                    )
-                }
+            Text(
+                text = "VirtMaker",
+                color = TextPrimary,
+                fontSize = 42.sp,
+                lineHeight = 46.sp,
+                letterSpacing = (-1.8).sp,
+                fontWeight = FontWeight.Black
             )
         }
 
@@ -556,6 +574,26 @@ private fun HomeScreen(
             )
         }
 
+        Spacer(Modifier.height(8.dp))
+        TextButton(
+            onClick = onOpenTelegram,
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_telegram_logo),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                "TELEGRAM",
+                color = TextPrimary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.1.sp
+            )
+        }
         Spacer(Modifier.weight(1f))
         TextButton(
             onClick = onOpenTelegram,
