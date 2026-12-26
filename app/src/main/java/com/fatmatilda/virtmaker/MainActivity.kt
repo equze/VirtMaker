@@ -981,7 +981,8 @@ private fun GalleryScreen(
                 PhotoGrid(
                     photoUris = photoUris,
                     titlePrefix = "VIRTMAKER",
-                    onPhotoClick = onSelectPhoto
+                    onPhotoClick = onSelectPhoto,
+                    showFileNames = true
                 )
             }
         }
@@ -1128,17 +1129,23 @@ private fun SectionHeading(title: String, meta: String) {
 private fun PhotoGrid(
     photoUris: List<String>,
     titlePrefix: String,
-    onPhotoClick: (String) -> Unit
+    onPhotoClick: (String) -> Unit,
+    showFileNames: Boolean = false
 ) {
+    val context = LocalContext.current
     photoUris.chunked(2).forEachIndexed { rowIndex, rowPhotos ->
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             rowPhotos.forEachIndexed { columnIndex, uri ->
+                val displayTitle = remember(uri, showFileNames) {
+                    if (showFileNames) savedPhotoDisplayName(context, uri)
+                    else "$titlePrefix ${rowIndex * 2 + columnIndex + 1}"
+                }
                 PhotoGridTile(
                     uriString = uri,
-                    title = "$titlePrefix ${rowIndex * 2 + columnIndex + 1}",
+                    title = displayTitle,
                     modifier = Modifier.weight(1f),
                     onClick = { onPhotoClick(uri) }
                 )
@@ -1249,6 +1256,27 @@ private fun RoundIconButton(
     }
 }
 
+private fun savedPhotoDisplayName(context: Context, uriString: String): String {
+    val uri = Uri.parse(uriString)
+    if (uri.scheme == "file") {
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "photo.jpg"
+    }
+    val name = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+    return name?.takeIf { it.isNotBlank() }
+        ?: uri.lastPathSegment?.substringAfterLast('/')
+        ?: "VirtMaker_photo.jpg"
+}
+
 private fun loadImportedPhotoUris(context: Context): List<String> {
     return context
         .getSharedPreferences(AppConfig.PREFERENCES_NAME, Context.MODE_PRIVATE)
@@ -1303,6 +1331,14 @@ private fun exportPhotoToDownloads(
         .trim()
         .replace(Regex("[\\\\/:*?\"<>|]"), "_")
         .trim('.')
+        .let { raw ->
+            when {
+                raw.endsWith(".jpeg", ignoreCase = true) -> raw.dropLast(5)
+                raw.endsWith(".jpg", ignoreCase = true) -> raw.dropLast(4)
+                raw.endsWith(".png", ignoreCase = true) -> raw.dropLast(4)
+                else -> raw
+            }
+        }
         .take(80)
         .ifBlank { "VirtMaker_photo" }
     val bitmap = decodeBitmapForExport(context, sourceUri, quality.maxDimension)
