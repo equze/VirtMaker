@@ -931,6 +931,7 @@ private fun PhotoEditorScreen(
                 ) {
                     val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                     val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                    val textMaxWidth = maxWidth * 0.90f
                     val density = LocalDensity.current
                     val outlineStrokePx = with(density) { textOverlay.outlineWidth.dp.toPx() }
                     val shadowBlurPx = with(density) { textOverlay.shadowBlur.dp.toPx() }
@@ -998,7 +999,7 @@ private fun PhotoEditorScreen(
                             if (textOverlay.outlineWidth > 0f) {
                                 Text(
                                     text = textOverlay.text,
-                                    modifier = Modifier.widthIn(max = maxWidth * 0.90f),
+                                    modifier = Modifier.widthIn(max = textMaxWidth),
                                     style = previewTextStyle.copy(
                                         color = Color(textOverlay.outlineColorArgb),
                                         shadow = null,
@@ -1008,7 +1009,7 @@ private fun PhotoEditorScreen(
                             }
                             Text(
                                 text = textOverlay.text,
-                                modifier = Modifier.widthIn(max = maxWidth * 0.90f),
+                                modifier = Modifier.widthIn(max = textMaxWidth),
                                 style = previewTextStyle
                             )
                         }
