@@ -878,8 +878,8 @@ private fun PhotoEditorScreen(
                         modifier = Modifier.fillMaxWidth(0.9f),
                         style = TextStyle(
                             color = Color(textOverlay.colorArgb),
-                            fontSize = (textOverlay.sizeSp * textOverlay.scale).sp,
-                            lineHeight = (textOverlay.sizeSp * textOverlay.scale * 1.12f).sp,
+                            fontSize = textOverlay.sizeSp.sp,
+                            lineHeight = (textOverlay.sizeSp * 1.12f).sp,
                             fontFamily = if (textOverlay.monospace) FontFamily.Monospace else textOverlay.font.composeFamily,
                             fontWeight = if (textOverlay.bold) FontWeight.Bold else textOverlay.font.weight,
                             fontStyle = if (textOverlay.italic) FontStyle.Italic else FontStyle.Normal,
