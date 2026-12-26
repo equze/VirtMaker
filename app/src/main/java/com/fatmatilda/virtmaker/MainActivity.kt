@@ -1615,7 +1615,7 @@ private fun drawPhotoTextOverlay(bitmap: Bitmap, settings: TextOverlaySettings) 
     val textSize = settings.sizeSp * minOf(bitmap.width, bitmap.height) / 360f
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         color = settings.color.android
-        textSize = textSize
+        this.textSize = textSize
         typeface = Typeface.create(settings.font.androidFamily, Typeface.NORMAL)
         textAlign = Paint.Align.CENTER
         style = Paint.Style.FILL
