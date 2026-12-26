@@ -1751,12 +1751,21 @@ private fun drawPhotoTextOverlay(bitmap: Bitmap, settings: TextOverlaySettings) 
     if (settings.text.isBlank()) return
 
     val canvas = Canvas(bitmap)
-    val textSize = settings.sizeSp * minOf(bitmap.width, bitmap.height) / 360f
+    val textSize = settings.sizeSp * settings.scale * minOf(bitmap.width, bitmap.height) / 360f
+    val typefaceStyle = when {
+        settings.bold && settings.italic -> Typeface.BOLD_ITALIC
+        settings.bold -> Typeface.BOLD
+        settings.italic -> Typeface.ITALIC
+        else -> Typeface.NORMAL
+    }
+    val typefaceFamily = if (settings.monospace) "monospace" else settings.font.androidFamily
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        color = settings.color.android
+        color = settings.colorArgb
         this.textSize = textSize
-        typeface = Typeface.create(settings.font.androidFamily, Typeface.NORMAL)
+        typeface = Typeface.create(typefaceFamily, typefaceStyle)
         textAlign = Paint.Align.CENTER
+        isUnderlineText = settings.underline
+        isStrikeThruText = settings.strikeThrough
         style = Paint.Style.FILL
     }
     val lines = wrapTextForImage(settings.text, fillPaint, bitmap.width * 0.88f)
@@ -1765,22 +1774,27 @@ private fun drawPhotoTextOverlay(bitmap: Bitmap, settings: TextOverlaySettings) 
     val metrics = fillPaint.fontMetrics
     val lineHeight = (metrics.descent - metrics.ascent) * 1.12f
     val totalHeight = lineHeight * lines.size
-    val centerX = bitmap.width / 2f
-    val centerY = bitmap.height * 0.62f
+    val centerX = bitmap.width / 2f + settings.offsetXFraction * bitmap.width
+    val centerY = bitmap.height * 0.62f + settings.offsetYFraction * bitmap.height
     val firstBaseline = centerY - totalHeight / 2f - metrics.ascent
 
     canvas.save()
     canvas.rotate(settings.rotationDegrees, centerX, centerY)
 
+    val red = android.graphics.Color.red(settings.colorArgb)
+    val green = android.graphics.Color.green(settings.colorArgb)
+    val blue = android.graphics.Color.blue(settings.colorArgb)
+    val luminance = 0.299f * red + 0.587f * green + 0.114f * blue
+    val outlineColor = if (luminance > 150f) {
+        android.graphics.Color.BLACK
+    } else {
+        android.graphics.Color.WHITE
+    }
     val outlinePaint = Paint(fillPaint).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
         strokeWidth = (textSize * 0.055f).coerceAtLeast(1.5f)
-        color = if (settings.color == OverlayColor.BLACK) {
-            android.graphics.Color.WHITE
-        } else {
-            android.graphics.Color.BLACK
-        }
+        color = outlineColor
     }
     val shadowPaint = Paint(fillPaint).apply {
         setShadowLayer(textSize * 0.075f, 0f, textSize * 0.035f, android.graphics.Color.BLACK)
