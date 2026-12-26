@@ -22,6 +22,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import kotlin.math.roundToInt
+import kotlin.math.atan2
+import kotlin.math.PI
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,6 +34,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +76,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -85,13 +91,19 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -134,30 +146,27 @@ private enum class OverlayFont(
     val composeFamily: FontFamily,
     val weight: FontWeight
 ) {
-    LIGHT("Тонкий", "sans-serif-light", FontFamily.SansSerif, FontWeight.Light),
-    REGULAR("Обычный", "sans-serif", FontFamily.SansSerif, FontWeight.Normal),
-    CONDENSED("Узкий", "sans-serif-condensed", FontFamily.SansSerif, FontWeight.Normal),
-    SERIF("С засечками", "serif", FontFamily.Serif, FontWeight.Normal),
-    MONO("Моно", "monospace", FontFamily.Monospace, FontWeight.Normal)
-}
-
-private enum class OverlayColor(
-    val label: String,
-    val compose: Color,
-    val android: Int
-) {
-    WHITE("Белый", Color.White, android.graphics.Color.WHITE),
-    SOFT_WHITE("Светло-серый", Color(0xFFE0E0E0), android.graphics.Color.rgb(224, 224, 224)),
-    BLACK("Чёрный", Color(0xFF171717), android.graphics.Color.rgb(23, 23, 23)),
-    PINK("Розовый", Color(0xFFF3A0BD), android.graphics.Color.rgb(243, 160, 189))
+    ROBOTO_LIGHT("Roboto Light", "sans-serif-light", FontFamily.SansSerif, FontWeight.Light),
+    ROBOTO("Roboto", "sans-serif", FontFamily.SansSerif, FontWeight.Normal),
+    ROBOTO_CONDENSED("Roboto Condensed", "sans-serif-condensed", FontFamily.SansSerif, FontWeight.Normal),
+    SERIF("Serif", "serif", FontFamily.Serif, FontWeight.Normal),
+    MONOSPACE("Monospace", "monospace", FontFamily.Monospace, FontWeight.Normal)
 }
 
 private data class TextOverlaySettings(
     val text: String = "",
     val sizeSp: Float = 23f,
     val rotationDegrees: Float = 0f,
-    val font: OverlayFont = OverlayFont.LIGHT,
-    val color: OverlayColor = OverlayColor.WHITE
+    val scale: Float = 1f,
+    val offsetXFraction: Float = 0f,
+    val offsetYFraction: Float = 0f,
+    val font: OverlayFont = OverlayFont.ROBOTO_LIGHT,
+    val colorArgb: Int = android.graphics.Color.WHITE,
+    val underline: Boolean = false,
+    val bold: Boolean = false,
+    val monospace: Boolean = false,
+    val strikeThrough: Boolean = false,
+    val italic: Boolean = false
 )
 
 private data class ExportRequest(
