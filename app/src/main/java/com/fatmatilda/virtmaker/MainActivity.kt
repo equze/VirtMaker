@@ -803,13 +803,21 @@ private fun ImportedPhotoActionsScreen(
 private fun PhotoEditorScreen(
     photoUri: String,
     onBack: () -> Unit,
-    onExport: (String, ExportQuality, TextOverlaySettings) -> Unit
+    onExport: (String, ExportQuality, TextOverlaySettings, Int) -> Unit
 ) {
     var showExportDialog by remember(photoUri) { mutableStateOf(false) }
     var showTextInput by remember(photoUri) { mutableStateOf(false) }
+    var showFontPicker by remember(photoUri) { mutableStateOf(false) }
+    var showColorPicker by remember(photoUri) { mutableStateOf(false) }
+    var showAdvancedSettings by remember(photoUri) { mutableStateOf(false) }
+    var colorTarget by remember(photoUri) { mutableStateOf(TextColorTarget.TEXT) }
     var fileName by remember(photoUri) { mutableStateOf("VirtMaker_photo") }
     var selectedQuality by remember(photoUri) { mutableStateOf(ExportQuality.P1080) }
+    var grayscaleStrength by remember(photoUri) { mutableStateOf(0f) }
     var textOverlay by remember(photoUri) { mutableStateOf(TextOverlaySettings()) }
+    var pickerHue by remember(photoUri) { mutableStateOf(0f) }
+    var pickerSaturation by remember(photoUri) { mutableStateOf(0.82f) }
+    var pickerBrightness by remember(photoUri) { mutableStateOf(1f) }
     val textFocusRequester = remember(photoUri) { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -820,6 +828,39 @@ private fun PhotoEditorScreen(
         } else {
             keyboardController?.hide()
         }
+    }
+
+    LaunchedEffect(showColorPicker, colorTarget) {
+        if (showColorPicker) {
+            val currentColor = when (colorTarget) {
+                TextColorTarget.TEXT -> textOverlay.colorArgb
+                TextColorTarget.OUTLINE -> textOverlay.outlineColorArgb
+                TextColorTarget.SHADOW -> textOverlay.shadowColorArgb
+                TextColorTarget.FRAME -> textOverlay.frameColorArgb
+            }
+            val hsv = FloatArray(3)
+            android.graphics.Color.colorToHSV(currentColor, hsv)
+            pickerHue = hsv[0]
+            pickerSaturation = hsv[1]
+            pickerBrightness = hsv[2]
+        }
+    }
+
+    fun applyPickerColor() {
+        val color = android.graphics.Color.HSVToColor(
+            floatArrayOf(pickerHue, pickerSaturation, pickerBrightness)
+        )
+        textOverlay = when (colorTarget) {
+            TextColorTarget.TEXT -> textOverlay.copy(colorArgb = color)
+            TextColorTarget.OUTLINE -> textOverlay.copy(outlineColorArgb = color)
+            TextColorTarget.SHADOW -> textOverlay.copy(shadowColorArgb = color)
+            TextColorTarget.FRAME -> textOverlay.copy(frameColorArgb = color)
+        }
+    }
+
+    fun openColorPicker(target: TextColorTarget) {
+        colorTarget = target
+        showColorPicker = true
     }
 
     Column(
@@ -879,57 +920,99 @@ private fun PhotoEditorScreen(
             ImportedPhotoArtwork(
                 uriString = photoUri,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit
+                contentScale = ContentScale.Fit,
+                grayscaleStrength = grayscaleStrength.roundToInt()
             )
 
             if (textOverlay.text.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = textOverlay.offsetXFraction * size.width
-                            translationY = textOverlay.offsetYFraction * size.height
-                            scaleX = textOverlay.scale
-                            scaleY = textOverlay.scale
-                            rotationZ = textOverlay.rotationDegrees
-                        }
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoomChange, rotationChange ->
-                                val width = size.width.coerceAtLeast(1).toFloat()
-                                val height = size.height.coerceAtLeast(1).toFloat()
-                                textOverlay = textOverlay.copy(
-                                    offsetXFraction = (textOverlay.offsetXFraction + pan.x / width)
-                                        .coerceIn(-0.48f, 0.48f),
-                                    offsetYFraction = (textOverlay.offsetYFraction + pan.y / height)
-                                        .coerceIn(-0.48f, 0.48f),
-                                    scale = (textOverlay.scale * zoomChange).coerceIn(0.35f, 4f),
-                                    rotationDegrees = (textOverlay.rotationDegrees + rotationChange)
-                                        .coerceIn(-180f, 180f)
-                                )
-                            }
-                        }
-                        .clickable { showTextInput = true },
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = textOverlay.text,
-                        modifier = Modifier.fillMaxWidth(0.9f),
-                        style = TextStyle(
-                            color = Color(textOverlay.colorArgb),
-                            fontSize = textOverlay.sizeSp.sp,
-                            lineHeight = (textOverlay.sizeSp * 1.12f).sp,
-                            fontFamily = if (textOverlay.monospace) FontFamily.Monospace else textOverlay.font.composeFamily,
-                            fontWeight = if (textOverlay.bold) FontWeight.Bold else textOverlay.font.weight,
-                            fontStyle = if (textOverlay.italic) FontStyle.Italic else FontStyle.Normal,
-                            textDecoration = overlayTextDecoration(textOverlay),
-                            textAlign = TextAlign.Center,
-                            shadow = Shadow(
-                                color = Color.Black.copy(alpha = 0.9f),
-                                offset = Offset(1.5f, 2f),
-                                blurRadius = 4f
+                    val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                    val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                    val density = LocalDensity.current
+                    val outlineStrokePx = with(density) { textOverlay.outlineWidth.dp.toPx() }
+                    val shadowBlurPx = with(density) { textOverlay.shadowBlur.dp.toPx() }
+                    val shadowOffsetXPx = with(density) { textOverlay.shadowOffsetX.dp.toPx() }
+                    val shadowOffsetYPx = with(density) { textOverlay.shadowOffsetY.dp.toPx() }
+
+                    val previewTextStyle = TextStyle(
+                        color = Color(textOverlay.colorArgb),
+                        fontSize = textOverlay.sizeSp.sp,
+                        lineHeight = (textOverlay.sizeSp * 1.12f).sp,
+                        fontFamily = if (textOverlay.monospace) FontFamily.Monospace else textOverlay.font.composeFamily,
+                        fontWeight = if (textOverlay.bold) FontWeight.Bold else textOverlay.font.weight,
+                        fontStyle = if (textOverlay.italic) FontStyle.Italic else FontStyle.Normal,
+                        textDecoration = overlayTextDecoration(textOverlay),
+                        textAlign = TextAlign.Center,
+                        shadow = if (textOverlay.shadowBlur > 0f || textOverlay.shadowOffsetX != 0f || textOverlay.shadowOffsetY != 0f) {
+                            Shadow(
+                                color = Color(textOverlay.shadowColorArgb),
+                                offset = Offset(shadowOffsetXPx, shadowOffsetYPx),
+                                blurRadius = shadowBlurPx
                             )
-                        )
+                        } else {
+                            null
+                        }
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = maxWidth * 0.92f)
+                            .graphicsLayer {
+                                translationX = textOverlay.offsetXFraction * canvasWidthPx
+                                translationY = textOverlay.offsetYFraction * canvasHeightPx
+                                scaleX = textOverlay.scale
+                                scaleY = textOverlay.scale
+                                rotationZ = textOverlay.rotationDegrees
+                            }
+                            .pointerInput(canvasWidthPx, canvasHeightPx) {
+                                detectTransformGestures { _, pan, zoomChange, rotationChange ->
+                                    textOverlay = textOverlay.copy(
+                                        offsetXFraction = (textOverlay.offsetXFraction + pan.x / canvasWidthPx)
+                                            .coerceIn(-0.48f, 0.48f),
+                                        offsetYFraction = (textOverlay.offsetYFraction + pan.y / canvasHeightPx)
+                                            .coerceIn(-0.48f, 0.48f),
+                                        scale = (textOverlay.scale * zoomChange).coerceIn(0.35f, 4f),
+                                        rotationDegrees = (textOverlay.rotationDegrees + rotationChange)
+                                            .coerceIn(-180f, 180f)
+                                    )
+                                }
+                            }
+                            .then(
+                                if (textOverlay.frameWidth > 0f) {
+                                    Modifier
+                                        .border(
+                                            width = textOverlay.frameWidth.dp,
+                                            color = Color(textOverlay.frameColorArgb),
+                                            shape = RoundedCornerShape(textOverlay.frameRadius.dp)
+                                        )
+                                        .padding(textOverlay.framePadding.dp)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    ) {
+                        Box {
+                            if (textOverlay.outlineWidth > 0f) {
+                                Text(
+                                    text = textOverlay.text,
+                                    modifier = Modifier.widthIn(max = maxWidth * 0.90f),
+                                    style = previewTextStyle.copy(
+                                        color = Color(textOverlay.outlineColorArgb),
+                                        shadow = null,
+                                        drawStyle = Stroke(width = outlineStrokePx)
+                                    )
+                                )
+                            }
+                            Text(
+                                text = textOverlay.text,
+                                modifier = Modifier.widthIn(max = maxWidth * 0.90f),
+                                style = previewTextStyle
+                            )
+                        }
+                    }
                 }
             } else {
                 Text(
@@ -944,8 +1027,10 @@ private fun PhotoEditorScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 380.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(Surface)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
@@ -954,12 +1039,7 @@ private fun PhotoEditorScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
-                    onClick = {
-                        if (textOverlay.text.isBlank()) {
-                            textOverlay = textOverlay.copy(text = "")
-                        }
-                        showTextInput = true
-                    },
+                    onClick = { showTextInput = true },
                     modifier = Modifier.weight(1f).height(42.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -970,10 +1050,9 @@ private fun PhotoEditorScreen(
                     Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(7.dp))
                     Text(
-                        if (textOverlay.text.isBlank()) "СОЗДАТЬ ТЕКСТ" else "ИЗМЕНИТЬ ТЕКСТ",
+                        if (textOverlay.text.isBlank()) "Создать текст" else "Изменить текст",
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.35.sp
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
                 if (textOverlay.text.isNotBlank()) {
@@ -988,13 +1067,22 @@ private fun PhotoEditorScreen(
             }
 
             if (textOverlay.text.isNotBlank()) {
-                Text(
-                    "ШРИФТ",
-                    color = TextMuted,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.sp
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TextStyleToggle(
+                        label = "Изменить шрифт · \${textOverlay.font.label}",
+                        selected = false,
+                        onClick = { showFontPicker = true }
+                    )
+                    TextStyleToggle(
+                        label = "Изменить цвет",
+                        selected = false,
+                        onClick = { openColorPicker(TextColorTarget.TEXT) }
+                    )
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1002,101 +1090,148 @@ private fun PhotoEditorScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OverlayFont.values().forEach { font ->
-                        TextStyleToggle(
-                            label = font.label,
-                            selected = textOverlay.font == font && !textOverlay.monospace,
-                            onClick = {
-                                textOverlay = textOverlay.copy(font = font, monospace = false)
-                            }
-                        )
+                    TextStyleToggle("Подч.", textOverlay.underline) {
+                        textOverlay = textOverlay.copy(underline = !textOverlay.underline)
+                    }
+                    TextStyleToggle("Жирный", textOverlay.bold) {
+                        textOverlay = textOverlay.copy(bold = !textOverlay.bold)
+                    }
+                    TextStyleToggle("Mono", textOverlay.monospace) {
+                        textOverlay = textOverlay.copy(monospace = !textOverlay.monospace)
+                    }
+                    TextStyleToggle("Зачерк.", textOverlay.strikeThrough) {
+                        textOverlay = textOverlay.copy(strikeThrough = !textOverlay.strikeThrough)
+                    }
+                    TextStyleToggle("Курсив", textOverlay.italic) {
+                        textOverlay = textOverlay.copy(italic = !textOverlay.italic)
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                EditorSliderRow(
+                    label = "РАЗМЕР",
+                    value = textOverlay.sizeSp,
+                    valueRange = 12f..56f,
+                    suffix = " sp",
+                    onValueChange = { textOverlay = textOverlay.copy(sizeSp = it) }
+                )
+
+                TextButton(
+                    onClick = { showAdvancedSettings = !showAdvancedSettings },
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 1.dp)
                 ) {
-                    ColorWheelPicker(
-                        selectedColorArgb = textOverlay.colorArgb,
-                        onColorSelected = { color ->
-                            textOverlay = textOverlay.copy(colorArgb = color)
-                        }
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "ЦВЕТ",
-                            color = TextMuted,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.8.sp
-                        )
-                        Text(
-                            "Коснись круга, чтобы выбрать оттенок",
-                            color = TextMuted,
-                            fontSize = 8.sp,
-                            lineHeight = 11.sp
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        TextStyleToggle("Подч.", textOverlay.underline) {
-                            textOverlay = textOverlay.copy(underline = !textOverlay.underline)
-                        }
-                        TextStyleToggle("Жирный", textOverlay.bold) {
-                            textOverlay = textOverlay.copy(bold = !textOverlay.bold)
-                        }
-                        TextStyleToggle("Mono", textOverlay.monospace) {
-                            textOverlay = textOverlay.copy(monospace = !textOverlay.monospace)
-                        }
-                        TextStyleToggle("Зачерк.", textOverlay.strikeThrough) {
-                            textOverlay = textOverlay.copy(strikeThrough = !textOverlay.strikeThrough)
-                        }
-                        TextStyleToggle("Курсив", textOverlay.italic) {
-                            textOverlay = textOverlay.copy(italic = !textOverlay.italic)
-                        }
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "РАЗМЕР",
-                        color = TextMuted,
+                        if (showAdvancedSettings) "СКРЫТЬ ОБВОДКУ · ТЕНЬ · РАМКУ" else "ОБВОДКА · ТЕНЬ · РАМКА",
+                        color = Accent,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.8.sp
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Slider(
-                        value = textOverlay.sizeSp,
-                        onValueChange = { textOverlay = textOverlay.copy(sizeSp = it) },
-                        valueRange = 12f..56f,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        "${textOverlay.sizeSp.roundToInt()}",
-                        color = Accent,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                        letterSpacing = 0.45.sp
                     )
                 }
-                Text(
-                    "Двумя пальцами на фото: перемещение · поворот · масштаб. Нажми на надпись, чтобы открыть клавиатуру.",
-                    color = TextMuted,
-                    fontSize = 8.sp,
-                    lineHeight = 11.sp
+
+                if (showAdvancedSettings) {
+                    Text("ОБВОДКА", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                    TextStyleToggle("Цвет обводки", false) { openColorPicker(TextColorTarget.OUTLINE) }
+                    EditorSliderRow(
+                        label = "ТОЛЩИНА",
+                        value = textOverlay.outlineWidth,
+                        valueRange = 0f..5f,
+                        suffix = " dp",
+                        onValueChange = { textOverlay = textOverlay.copy(outlineWidth = it) }
+                    )
+
+                    Text("ТЕНЬ", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                    TextStyleToggle("Цвет тени", false) { openColorPicker(TextColorTarget.SHADOW) }
+                    EditorSliderRow(
+                        label = "РАЗМЫТИЕ",
+                        value = textOverlay.shadowBlur,
+                        valueRange = 0f..24f,
+                        suffix = " dp",
+                        onValueChange = { textOverlay = textOverlay.copy(shadowBlur = it) }
+                    )
+                    EditorSliderRow(
+                        label = "СДВИГ X",
+                        value = textOverlay.shadowOffsetX,
+                        valueRange = -20f..20f,
+                        suffix = " dp",
+                        onValueChange = { textOverlay = textOverlay.copy(shadowOffsetX = it) }
+                    )
+                    EditorSliderRow(
+                        label = "СДВИГ Y",
+                        value = textOverlay.shadowOffsetY,
+                        valueRange = -20f..20f,
+                        suffix = " dp",
+                        onValueChange = { textOverlay = textOverlay.copy(shadowOffsetY = it) }
+                    )
+
+                    Text("РАМКА", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                    TextStyleToggle("Цвет рамки", false) { openColorPicker(TextColorTarget.FRAME) }
+                    EditorSliderRow(
+                        label = "ТОЛЩИНА",
+                        value = textOverlay.frameWidth,
+                        valueRange = 0f..8f,
+                        suffix = " dp",
+                        onValueChange = { textOverlay = textOverlay.copy(frameWidth = it) }
+                    )
+                    EditorSliderRow(
+                        label = "ОТСТУП",
+                        value = textOverlay.framePadding,
+                        valueRange = 0f..28f,
+                        suffix = " dp",
+                        onValueChange = { textOverlay = textOverlay.copy(framePadding = it) }
+                    )
+                    EditorSliderRow(
+                        label = "СКРУГЛЕНИЕ",
+                        value = textOverlay.frameRadius,
+                        valueRange = 0f..32f,
+                        suffix = " dp",
+                        onValueChange = { textOverlay = textOverlay.copy(frameRadius = it) }
+                    )
+                }
+            }
+
+            Text("ФИЛЬТРЫ", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextStyleToggle(
+                    label = "ЧБ",
+                    selected = grayscaleStrength > 0f,
+                    onClick = {
+                        grayscaleStrength = if (grayscaleStrength > 0f) 0f else 100f
+                    }
                 )
-            } else {
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    "Добавь надпись, чтобы открыть панель шрифтов, цвета и форматирования.",
-                    color = TextMuted,
-                    fontSize = 9.sp,
-                    lineHeight = 13.sp
+                    "Чёрно-белый",
+                    color = TextPrimary,
+                    fontSize = 10.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "\${grayscaleStrength.roundToInt()}%",
+                    color = Accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
+            Slider(
+                value = grayscaleStrength,
+                onValueChange = { grayscaleStrength = it },
+                valueRange = 0f..100f,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text(
+                if (textOverlay.text.isNotBlank()) {
+                    "Перемещай, поворачивай и меняй масштаб двумя пальцами. Для клавиатуры используй «Изменить текст»."
+                } else {
+                    "Добавь надпись или выбери силу фильтра ЧБ от 0 до 100%."
+                },
+                color = TextMuted,
+                fontSize = 8.sp,
+                lineHeight = 11.sp
+            )
         }
     }
 
@@ -1105,7 +1240,7 @@ private fun PhotoEditorScreen(
             onDismissRequest = { showTextInput = false },
             title = {
                 Text(
-                    "ТЕКСТ НА ФОТО",
+                    if (textOverlay.text.isBlank()) "СОЗДАТЬ ТЕКСТ" else "ИЗМЕНИТЬ ТЕКСТ",
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 0.8.sp
@@ -1139,6 +1274,115 @@ private fun PhotoEditorScreen(
                 TextButton(onClick = { showTextInput = false }) {
                     Text("ОТМЕНА", color = TextMuted)
                 }
+            },
+            containerColor = Surface,
+            titleContentColor = TextPrimary,
+            textContentColor = TextMuted
+        )
+    }
+
+    if (showFontPicker) {
+        AlertDialog(
+            onDismissRequest = { showFontPicker = false },
+            title = {
+                Text("ВЫБРАТЬ ШРИФТ", color = TextPrimary, fontWeight = FontWeight.ExtraBold)
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    OverlayFont.values().forEach { font ->
+                        TextButton(
+                            onClick = {
+                                textOverlay = textOverlay.copy(font = font, monospace = false)
+                                showFontPicker = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                font.label,
+                                modifier = Modifier.fillMaxWidth(),
+                                color = if (textOverlay.font == font && !textOverlay.monospace) Accent else TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = font.weight
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFontPicker = false }) { Text("ЗАКРЫТЬ", color = Accent) }
+            },
+            containerColor = Surface,
+            titleContentColor = TextPrimary,
+            textContentColor = TextMuted
+        )
+    }
+
+    if (showColorPicker) {
+        val pickerColor = when (colorTarget) {
+            TextColorTarget.TEXT -> textOverlay.colorArgb
+            TextColorTarget.OUTLINE -> textOverlay.outlineColorArgb
+            TextColorTarget.SHADOW -> textOverlay.shadowColorArgb
+            TextColorTarget.FRAME -> textOverlay.frameColorArgb
+        }
+        AlertDialog(
+            onDismissRequest = { showColorPicker = false },
+            title = {
+                Text(colorTarget.label.uppercase(), color = TextPrimary, fontWeight = FontWeight.ExtraBold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ColorWheelPicker(
+                        selectedColorArgb = pickerColor,
+                        modifier = Modifier
+                            .size(176.dp)
+                            .align(Alignment.CenterHorizontally),
+                        onColorSelected = { color ->
+                            val hsv = FloatArray(3)
+                            android.graphics.Color.colorToHSV(color, hsv)
+                            pickerHue = hsv[0]
+                            applyPickerColor()
+                        }
+                    )
+                    Text(
+                        String.format("#%06X", 0xFFFFFF and pickerColor),
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color(pickerColor),
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                        fontWeight = FontWeight.Bold
+                    )
+                    EditorSliderRow(
+                        label = "НАСЫЩЕННОСТЬ",
+                        value = pickerSaturation,
+                        valueRange = 0f..1f,
+                        suffix = "%",
+                        onValueChange = {
+                            pickerSaturation = it
+                            applyPickerColor()
+                        }
+                    )
+                    EditorSliderRow(
+                        label = "ЯРКОСТЬ",
+                        value = pickerBrightness,
+                        valueRange = 0f..1f,
+                        suffix = "%",
+                        onValueChange = {
+                            pickerBrightness = it
+                            applyPickerColor()
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showColorPicker = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Background)
+                ) { Text("ГОТОВО", fontWeight = FontWeight.Bold) }
             },
             containerColor = Surface,
             titleContentColor = TextPrimary,
@@ -1205,7 +1449,7 @@ private fun PhotoEditorScreen(
                 Button(
                     onClick = {
                         showExportDialog = false
-                        onExport(fileName, selectedQuality, textOverlay)
+                        onExport(fileName, selectedQuality, textOverlay, grayscaleStrength.roundToInt())
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Accent,
@@ -1223,6 +1467,41 @@ private fun PhotoEditorScreen(
             containerColor = Surface,
             titleContentColor = TextPrimary,
             textContentColor = TextMuted
+        )
+    }
+}
+@Composable
+private fun EditorSliderRow(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    suffix: String,
+    onValueChange: (Float) -> Unit
+) {
+    val displayValue = if (suffix == "%") (value * 100f).roundToInt() else value.roundToInt()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            modifier = Modifier.width(90.dp),
+            color = TextMuted,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            "${displayValue}$suffix",
+            modifier = Modifier.width(40.dp),
+            color = Accent,
+            fontSize = 9.sp,
+            textAlign = TextAlign.End
         )
     }
 }
@@ -1252,11 +1531,11 @@ private fun TextStyleToggle(
 @Composable
 private fun ColorWheelPicker(
     selectedColorArgb: Int,
+    modifier: Modifier = Modifier.size(42.dp),
     onColorSelected: (Int) -> Unit
 ) {
     androidx.compose.foundation.Canvas(
-        modifier = Modifier
-            .size(42.dp)
+        modifier = modifier
             .pointerInput(Unit) {
                 detectTapGestures { touch ->
                     val center = Offset(size.width / 2f, size.height / 2f)
@@ -1595,7 +1874,8 @@ private fun PhotoGridTile(
 private fun ImportedPhotoArtwork(
     uriString: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    grayscaleStrength: Int = 0
 ) {
     val context = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uriString) {
@@ -1607,11 +1887,16 @@ private fun ImportedPhotoArtwork(
     }
 
     if (bitmap != null) {
+        val saturation = 1f - (grayscaleStrength.coerceIn(0, 100) / 100f)
+        val filterMatrix = remember(saturation) {
+            ColorMatrix().apply { setToSaturation(saturation) }
+        }
         Image(
             bitmap = bitmap!!,
             contentDescription = "Фотография",
             modifier = modifier,
-            contentScale = contentScale
+            contentScale = contentScale,
+            colorFilter = if (grayscaleStrength > 0) ColorFilter.colorMatrix(filterMatrix) else null
         )
     } else {
         Box(
@@ -1710,6 +1995,7 @@ private fun exportPhotoToDownloads(
     sourceUriString: String,
     requestedName: String,
     quality: ExportQuality,
+    grayscaleStrength: Int,
     textOverlay: TextOverlaySettings
 ): Uri {
     val sourceUri = Uri.parse(sourceUriString)
@@ -1730,7 +2016,19 @@ private fun exportPhotoToDownloads(
 
     val decodedBitmap = decodeBitmapForExport(context, sourceUri, quality.maxDimension)
     val bitmap = decodedBitmap.copy(Bitmap.Config.ARGB_8888, true) ?: decodedBitmap
-    if (bitmap !== decodedBitmap) decodedBitmap.recycle()
+    if (bitmap !== decodedBitmap) {
+        if (grayscaleStrength > 0) {
+            val filter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(
+                    AndroidColorMatrix().apply {
+                        setSaturation(1f - (grayscaleStrength.coerceIn(0, 100) / 100f))
+                    }
+                )
+            }
+            Canvas(bitmap).drawBitmap(decodedBitmap, 0f, 0f, filter)
+        }
+        decodedBitmap.recycle()
+    }
     val resolver = context.contentResolver
 
     try {
@@ -1789,7 +2087,8 @@ private fun drawPhotoTextOverlay(bitmap: Bitmap, settings: TextOverlaySettings) 
     if (settings.text.isBlank()) return
 
     val canvas = Canvas(bitmap)
-    val textSize = settings.sizeSp * settings.scale * minOf(bitmap.width, bitmap.height) / 360f
+    val imageScale = minOf(bitmap.width, bitmap.height) / 360f * settings.scale
+    val textSize = settings.sizeSp * imageScale
     val typefaceStyle = when {
         settings.bold && settings.italic -> Typeface.BOLD_ITALIC
         settings.bold -> Typeface.BOLD
@@ -1813,39 +2112,66 @@ private fun drawPhotoTextOverlay(bitmap: Bitmap, settings: TextOverlaySettings) 
     val lineHeight = (metrics.descent - metrics.ascent) * 1.12f
     val totalHeight = lineHeight * lines.size
     val centerX = bitmap.width / 2f + settings.offsetXFraction * bitmap.width
-    val centerY = bitmap.height * 0.62f + settings.offsetYFraction * bitmap.height
+    val centerY = bitmap.height / 2f + settings.offsetYFraction * bitmap.height
     val firstBaseline = centerY - totalHeight / 2f - metrics.ascent
 
     canvas.save()
     canvas.rotate(settings.rotationDegrees, centerX, centerY)
 
-    val red = android.graphics.Color.red(settings.colorArgb)
-    val green = android.graphics.Color.green(settings.colorArgb)
-    val blue = android.graphics.Color.blue(settings.colorArgb)
-    val luminance = 0.299f * red + 0.587f * green + 0.114f * blue
-    val outlineColor = if (luminance > 150f) {
-        android.graphics.Color.BLACK
-    } else {
-        android.graphics.Color.WHITE
+    val maxLineWidth = lines.maxOfOrNull { fillPaint.measureText(it) } ?: 0f
+    val textTop = firstBaseline + metrics.ascent
+    val textBottom = firstBaseline + (lines.size - 1) * lineHeight + metrics.descent
+
+    if (settings.frameWidth > 0f) {
+        val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = settings.frameColorArgb
+            style = Paint.Style.STROKE
+            strokeWidth = settings.frameWidth * imageScale
+            strokeJoin = Paint.Join.ROUND
+        }
+        val pad = settings.framePadding * imageScale
+        val radius = settings.frameRadius * imageScale
+        canvas.drawRoundRect(
+            RectF(
+                centerX - maxLineWidth / 2f - pad,
+                textTop - pad,
+                centerX + maxLineWidth / 2f + pad,
+                textBottom + pad
+            ),
+            radius,
+            radius,
+            framePaint
+        )
+    }
+
+    val shadowPaint = Paint(fillPaint).apply {
+        color = settings.colorArgb
+        setShadowLayer(
+            settings.shadowBlur * imageScale,
+            settings.shadowOffsetX * imageScale,
+            settings.shadowOffsetY * imageScale,
+            settings.shadowColorArgb
+        )
     }
     val outlinePaint = Paint(fillPaint).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = (textSize * 0.055f).coerceAtLeast(1.5f)
-        color = outlineColor
-    }
-    val shadowPaint = Paint(fillPaint).apply {
-        setShadowLayer(textSize * 0.075f, 0f, textSize * 0.035f, android.graphics.Color.BLACK)
+        strokeWidth = settings.outlineWidth * imageScale
+        color = settings.outlineColorArgb
     }
 
     lines.forEachIndexed { index, line ->
         val baseline = firstBaseline + index * lineHeight
-        canvas.drawText(line, centerX, baseline, outlinePaint)
-        canvas.drawText(line, centerX, baseline, shadowPaint)
+        if (settings.shadowBlur > 0f || settings.shadowOffsetX != 0f || settings.shadowOffsetY != 0f) {
+            canvas.drawText(line, centerX, baseline, shadowPaint)
+        }
+        if (settings.outlineWidth > 0f) {
+            canvas.drawText(line, centerX, baseline, outlinePaint)
+        }
+        canvas.drawText(line, centerX, baseline, fillPaint)
     }
     canvas.restore()
 }
-
 private fun wrapTextForImage(text: String, paint: Paint, maxWidth: Float): List<String> {
     val result = mutableListOf<String>()
     text.split('\n').forEach { paragraph ->
