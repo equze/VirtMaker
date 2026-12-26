@@ -1005,19 +1005,19 @@ private fun PhotoEditorScreen(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        TextStyleToggle("U", textOverlay.underline) {
+                        TextStyleToggle("Подч.", textOverlay.underline) {
                             textOverlay = textOverlay.copy(underline = !textOverlay.underline)
                         }
-                        TextStyleToggle("B", textOverlay.bold) {
+                        TextStyleToggle("Жирный", textOverlay.bold) {
                             textOverlay = textOverlay.copy(bold = !textOverlay.bold)
                         }
-                        TextStyleToggle("M", textOverlay.monospace) {
+                        TextStyleToggle("Mono", textOverlay.monospace) {
                             textOverlay = textOverlay.copy(monospace = !textOverlay.monospace)
                         }
-                        TextStyleToggle("S", textOverlay.strikeThrough) {
+                        TextStyleToggle("Зачерк.", textOverlay.strikeThrough) {
                             textOverlay = textOverlay.copy(strikeThrough = !textOverlay.strikeThrough)
                         }
-                        TextStyleToggle("I", textOverlay.italic) {
+                        TextStyleToggle("Курсив", textOverlay.italic) {
                             textOverlay = textOverlay.copy(italic = !textOverlay.italic)
                         }
                     }
