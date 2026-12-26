@@ -246,14 +246,78 @@ jobs:
             exit 1
           fi
           stat -c "APK ready: %n (%s bytes)" "${apk_path}"
-          send_result="$(curl --fail-with-body --silent --show-error \
-            --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 \
-            -F "chat_id=${TELEGRAM_CHAT_ID}" \
-            -F "document=@${apk_path}" \
-            -F "parse_mode=HTML" \
-            -F "caption=${caption}" \
-            "${api}/sendDocument")"
+          export APK_PATH="${apk_path}"
+          export APK_CAPTION="${caption}"
+          export APK_VERSION="0.1.${GITHUB_RUN_NUMBER}"
+          python3 - <<'PY'
+          import json
+          import os
+          import uuid
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
 
-          jq -e '.ok == true and (.result.document.file_id | type == "string")' <<<"${send_result}" >/dev/null
-          sent_message_id="$(jq -er '.result.message_id' <<<"${send_result}")"
-          echo "APK sent successfully to chat ID ${actual_chat_id}. Telegram message ID: ${sent_message_id}."
+          apk_path = os.environ["APK_PATH"]
+          bot_token = os.environ["TELEGRAM_BOT_TOKEN"]
+          chat_id = os.environ["TELEGRAM_CHAT_ID"]
+          caption = os.environ["APK_CAPTION"]
+          version = os.environ["APK_VERSION"]
+
+          with open(apk_path, "rb") as apk_file:
+              apk_bytes = apk_file.read()
+          if not apk_bytes:
+              raise SystemExit("APK file is empty.")
+
+          boundary = "----VirtMaker" + uuid.uuid4().hex
+          parts = []
+
+          def add_field(name, value):
+              parts.append(
+                  f"--{boundary}\r\n"
+                  f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+                  f"{value}\r\n".encode("utf-8")
+              )
+
+          add_field("chat_id", chat_id)
+          add_field("parse_mode", "HTML")
+          add_field("caption", caption)
+          filename = f"VirtMaker-v{version}.apk"
+          parts.append(
+              f"--{boundary}\r\n"
+              f'Content-Disposition: form-data; name="document"; filename="{filename}"\r\n'
+              "Content-Type: application/vnd.android.package-archive\r\n\r\n".encode("utf-8")
+          )
+          parts.append(apk_bytes)
+          parts.append(b"\r\n")
+          parts.append(f"--{boundary}--\r\n".encode("ascii"))
+          body = b"".join(parts)
+
+          request = Request(
+              f"https://api.telegram.org/bot{bot_token}/sendDocument",
+              data=body,
+              headers={
+                  "Content-Type": f"multipart/form-data; boundary={boundary}",
+                  "Content-Length": str(len(body)),
+              },
+              method="POST",
+          )
+          try:
+              with urlopen(request, timeout=180) as response:
+                  result = json.loads(response.read().decode("utf-8"))
+          except HTTPError as error:
+              details = error.read().decode("utf-8", "replace")
+              raise SystemExit(f"Telegram returned HTTP {error.code}: {details}")
+          except URLError as error:
+              raise SystemExit(f"Telegram connection failed: {error.reason}")
+
+          if not result.get("ok"):
+              raise SystemExit("Telegram API rejected the upload: " + str(result.get("description", "unknown error")))
+          sent = result.get("result") or {}
+          document = sent.get("document") or {}
+          if not document.get("file_id"):
+              raise SystemExit("Telegram response did not contain a document file_id.")
+          print(
+              "APK sent successfully. "
+              f"Telegram message ID: {sent.get('message_id')}; "
+              f"uploaded: {document.get('file_size', len(apk_bytes))} bytes."
+          )
+          PY
