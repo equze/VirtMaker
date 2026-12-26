@@ -7,12 +7,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.widget.Toast
 import java.io.File
 import java.io.FileInputStream
@@ -63,6 +67,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -77,14 +82,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -116,9 +127,42 @@ private enum class ExportQuality(val label: String, val maxDimension: Int, val j
     K4("4K", 3840, 95)
 }
 
+private enum class OverlayFont(
+    val label: String,
+    val androidFamily: String,
+    val composeFamily: FontFamily,
+    val weight: FontWeight
+) {
+    LIGHT("Тонкий", "sans-serif-light", FontFamily.SansSerif, FontWeight.Light),
+    REGULAR("Обычный", "sans-serif", FontFamily.SansSerif, FontWeight.Normal),
+    CONDENSED("Узкий", "sans-serif-condensed", FontFamily.SansSerif, FontWeight.Normal),
+    SERIF("С засечками", "serif", FontFamily.Serif, FontWeight.Normal),
+    MONO("Моно", "monospace", FontFamily.Monospace, FontWeight.Normal)
+}
+
+private enum class OverlayColor(
+    val label: String,
+    val compose: Color,
+    val android: Int
+) {
+    WHITE("Белый", Color.White, android.graphics.Color.WHITE),
+    SOFT_WHITE("Светло-серый", Color(0xFFE0E0E0), android.graphics.Color.rgb(224, 224, 224)),
+    BLACK("Чёрный", Color(0xFF171717), android.graphics.Color.rgb(23, 23, 23)),
+    PINK("Розовый", Color(0xFFF3A0BD), android.graphics.Color.rgb(243, 160, 189))
+}
+
+private data class TextOverlaySettings(
+    val text: String = "",
+    val sizeSp: Float = 23f,
+    val rotationDegrees: Float = 0f,
+    val font: OverlayFont = OverlayFont.LIGHT,
+    val color: OverlayColor = OverlayColor.WHITE
+)
+
 private data class ExportRequest(
     val fileName: String,
-    val quality: ExportQuality
+    val quality: ExportQuality,
+    val textOverlay: TextOverlaySettings
 )
 
 private const val CREATED_PHOTOS_KEY = "created_photo_uris"
@@ -227,7 +271,13 @@ private fun VirtMakerApp() {
 
     val completeExport: (ExportRequest) -> Unit = { request ->
         runCatching {
-            exportPhotoToDownloads(context, editorPhotoUri ?: error("No photo selected"), request.fileName, request.quality)
+            exportPhotoToDownloads(
+                context,
+                editorPhotoUri ?: error("No photo selected"),
+                request.fileName,
+                request.quality,
+                request.textOverlay
+            )
             createdPhotoUris = loadCreatedPhotoUris(context)
             screen = AppScreen.GALLERY
             Toast.makeText(context, "Фото сохранено в Загрузки и добавлено в галерею VirtMaker", Toast.LENGTH_LONG).show()
@@ -337,8 +387,8 @@ private fun VirtMakerApp() {
             PhotoEditorScreen(
                 photoUri = uri,
                 onBack = { screen = editorReturnScreen },
-                onExport = { fileName, quality ->
-                    requestExport(ExportRequest(fileName, quality))
+                onExport = { fileName, quality, textOverlay ->
+                    requestExport(ExportRequest(fileName, quality, textOverlay))
                 }
             )
         } ?: run {
