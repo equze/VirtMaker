@@ -187,7 +187,7 @@ private fun VirtMakerApp() {
         }
     }
 
-    val openTelegram = {
+    val openTelegram: () -> Unit = {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.TELEGRAM_URL)))
         }.onFailure {
