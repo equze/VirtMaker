@@ -1072,7 +1072,7 @@ private fun PhotoEditorScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     TextStyleToggle(
-                        label = "Изменить шрифт · \${textOverlay.font.label}",
+                        label = "Изменить шрифт · ${textOverlay.font.label}",
                         selected = false,
                         onClick = { showFontPicker = true }
                     )
@@ -1209,7 +1209,7 @@ private fun PhotoEditorScreen(
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    "\${grayscaleStrength.roundToInt()}%",
+                    "${grayscaleStrength.roundToInt()}%",
                     color = Accent,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
