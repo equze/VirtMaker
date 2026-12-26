@@ -57,8 +57,16 @@ jobs:
             keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storetype JKS -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000 -noprompt
           fi
 
+      - name: Start APK build clock
+        run: echo "BUILD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace -PbuildNumber="${GITHUB_RUN_NUMBER}" :app:assembleDebug
+
+      - name: Capture APK build duration
+        run: |
+          build_duration=$(( $(date +%s) - BUILD_STARTED_AT ))
+          echo "BUILD_DURATION_SECONDS=${build_duration}" >> "$GITHUB_ENV"
 
       - name: Verify debug signing key is present
         run: |
@@ -78,6 +86,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TASK_STARTED_AT: "1798307900"
         run: |
           set -euo pipefail
 
@@ -144,13 +153,23 @@ jobs:
             esac
           fi
 
+          total_duration=$(( $(date +%s) - TASK_STARTED_AT ))
+          total_minutes=$(( total_duration / 60 ))
+          total_seconds=$(( total_duration % 60 ))
+          build_minutes=$(( BUILD_DURATION_SECONDS / 60 ))
+          build_seconds=$(( BUILD_DURATION_SECONDS % 60 ))
+          caption="$(printf 'VirtMaker v0.1.%s APK · %s\\nРазработка и сборка: %s мин %s сек\\nСборка APK: %s мин %s сек' \
+            "${GITHUB_RUN_NUMBER}" "${GITHUB_SHA:0:7}" \
+            "${total_minutes}" "${total_seconds}" "${build_minutes}" "${build_seconds}")"
+
           echo "Verified Telegram destination: ${chat_title} (ID ${actual_chat_id}, type ${chat_type})."
+          echo "Development + build elapsed: ${total_minutes}m ${total_seconds}s; APK compilation: ${build_minutes}m ${build_seconds}s."
           echo "Sending the APK..."
           send_result="$(curl --fail-with-body --silent --show-error \
             --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 \
             -F "chat_id=${TELEGRAM_CHAT_ID}" \
             -F "document=@app/build/outputs/apk/debug/app-debug.apk;type=application/vnd.android.package-archive" \
-            -F "caption=VirtMaker v0.1.${GITHUB_RUN_NUMBER} APK · ${GITHUB_SHA:0:7}" \
+            -F "caption=${caption}" \
             "${api}/sendDocument")"
 
           jq -e '.ok == true and (.result.document.file_id | type == "string")' <<<"${send_result}" >/dev/null
