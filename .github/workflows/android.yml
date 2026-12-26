@@ -249,7 +249,7 @@ jobs:
           send_result="$(curl --fail-with-body --silent --show-error \
             --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 \
             -F "chat_id=${TELEGRAM_CHAT_ID}" \
-            -F "document=@${apk_path};type=application/vnd.android.package-archive;filename=VirtMaker-v0.1.${GITHUB_RUN_NUMBER}.apk" \
+            -F "document=@${apk_path}" \
             -F "parse_mode=HTML" \
             -F "caption=${caption}" \
             "${api}/sendDocument")"
