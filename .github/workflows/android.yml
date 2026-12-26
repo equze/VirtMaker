@@ -52,3 +52,25 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Send APK to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${TELEGRAM_BOT_TOKEN}" ]]; then
+            echo "::error::GitHub Secret TELEGRAM_BOT_TOKEN is not configured."
+            exit 1
+          fi
+          if [[ -z "${TELEGRAM_CHAT_ID}" ]]; then
+            echo "::error::GitHub Secret TELEGRAM_CHAT_ID is not configured."
+            exit 1
+          fi
+
+          curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 \
+            -F "chat_id=${TELEGRAM_CHAT_ID}" \
+            -F "document=@app/build/outputs/apk/debug/app-debug.apk;type=application/vnd.android.package-archive" \
+            -F "caption=VirtMaker APK · ${GITHUB_SHA:0:7}" \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument"
