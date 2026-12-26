@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -447,6 +448,7 @@ private fun HomeScreen(
             }
             RoundIconButton(
                 onClick = onOpenTelegram,
+                modifier = Modifier.offset(y = 6.dp),
                 icon = {
                     Image(
                         painter = painterResource(R.drawable.ic_telegram_logo),
@@ -467,7 +469,7 @@ private fun HomeScreen(
                 .padding(18.dp)
         ) {
             Text(
-                "TIKTOK CONTENT",
+                "VIRT PHOTO STUDIO",
                 color = Accent,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -475,7 +477,7 @@ private fun HomeScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "Приложение создано Fat Matilda для создания контента и публикации видео в TikTok.",
+                "VirtMaker — приложение для создания фотографий в вирт-стиле.",
                 color = TextMuted,
                 fontSize = 14.sp,
                 lineHeight = 21.sp
@@ -544,6 +546,27 @@ private fun HomeScreen(
                 fontWeight = FontWeight.Bold
             )
         }
+
+        Spacer(Modifier.weight(1f))
+        TextButton(
+            onClick = onOpenTelegram,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+        ) {
+            Text(
+                "ЖИРНАЯ МАТИЛЬДА",
+                color = TextMuted,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 1.1.sp
+            )
+        }
+        Text(
+            text = "v${BuildConfig.VERSION_NAME}",
+            modifier = Modifier.fillMaxWidth(),
+            color = Color(0xFF626067),
+            fontSize = 9.sp,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -1211,10 +1234,11 @@ private fun ImportedPhotoArtwork(
 @Composable
 private fun RoundIconButton(
     onClick: () -> Unit,
-    icon: @Composable () -> Unit
+    icon: @Composable () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(42.dp)
             .clip(CircleShape)
             .background(SurfaceRaised)
