@@ -53,12 +53,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Send APK to Telegram
+      - name: Verify Telegram chat and send APK
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           set -euo pipefail
+
           if [[ -z "${TELEGRAM_BOT_TOKEN}" ]]; then
             echo "::error::GitHub Secret TELEGRAM_BOT_TOKEN is not configured."
             exit 1
@@ -68,9 +69,69 @@ jobs:
             exit 1
           fi
 
-          curl --fail-with-body --silent --show-error \
+          api="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
+
+          echo "Checking the Telegram bot token..."
+          bot_info="$(curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-all-errors --connect-timeout 20 --max-time 30 \
+            "${api}/getMe")"
+          bot_id="$(jq -er '.result.id | tostring' <<<"${bot_info}")"
+          bot_name="$(jq -er '.result.username // .result.first_name' <<<"${bot_info}")"
+
+          echo "Checking that the configured chat ID exists and is visible to @${bot_name}..."
+          if ! chat_info="$(curl --fail-with-body --silent --show-error \
+            --retry 2 --retry-all-errors --connect-timeout 20 --max-time 30 \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            "${api}/getChat")"; then
+            echo "::error::Telegram getChat failed. TELEGRAM_CHAT_ID is incorrect or this bot has not started/been added to that chat."
+            exit 1
+          fi
+
+          actual_chat_id="$(jq -er '.result.id | tostring' <<<"${chat_info}")"
+          chat_type="$(jq -er '.result.type' <<<"${chat_info}")"
+          chat_title="$(jq -r '.result.title // .result.username // .result.first_name // "Telegram chat"' <<<"${chat_info}")"
+
+          if [[ "${actual_chat_id}" != "${TELEGRAM_CHAT_ID}" ]]; then
+            echo "::error::Chat ID mismatch: the Telegram API returned ${actual_chat_id}, but TELEGRAM_CHAT_ID is configured as ${TELEGRAM_CHAT_ID}."
+            exit 1
+          fi
+
+          if [[ "${chat_type}" == "group" || "${chat_type}" == "supergroup" || "${chat_type}" == "channel" ]]; then
+            echo "Verifying that bot ID ${bot_id} is a member of the target ${chat_type}..."
+            if ! membership="$(curl --fail-with-body --silent --show-error \
+              --retry 2 --retry-all-errors --connect-timeout 20 --max-time 30 \
+              --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "user_id=${bot_id}" \
+              "${api}/getChatMember")"; then
+              echo "::error::Telegram could not verify the bot's membership in the configured chat."
+              exit 1
+            fi
+            bot_status="$(jq -er '.result.status' <<<"${membership}")"
+            case "${bot_status}" in
+              creator|administrator|member) ;;
+              restricted)
+                can_send="$(jq -r '.result.can_send_messages // false' <<<"${membership}")"
+                if [[ "${can_send}" != "true" ]]; then
+                  echo "::error::The bot is in the chat but is not allowed to send messages."
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "::error::The configured chat is not the chat where the bot is an active member (status: ${bot_status})."
+                exit 1
+                ;;
+            esac
+          fi
+
+          echo "Verified Telegram destination: ${chat_title} (ID ${actual_chat_id}, type ${chat_type})."
+          echo "Sending the APK..."
+          send_result="$(curl --fail-with-body --silent --show-error \
             --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 \
             -F "chat_id=${TELEGRAM_CHAT_ID}" \
             -F "document=@app/build/outputs/apk/debug/app-debug.apk;type=application/vnd.android.package-archive" \
             -F "caption=VirtMaker APK · ${GITHUB_SHA:0:7}" \
-            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument"
+            "${api}/sendDocument")"
+
+          jq -e '.ok == true and (.result.document.file_id | type == "string")' <<<"${send_result}" >/dev/null
+          sent_message_id="$(jq -er '.result.message_id' <<<"${send_result}")"
+          echo "APK sent successfully to chat ID ${actual_chat_id}. Telegram message ID: ${sent_message_id}."
