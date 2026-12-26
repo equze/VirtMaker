@@ -9,7 +9,32 @@ val buildNumber = providers.gradleProperty("buildNumber")
     ?.toIntOrNull()
     ?.coerceAtLeast(1) ?: 1
 
+val persistentStorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    ?: "${System.getProperty("user.home")}/.android/debug.keystore"
+val persistentStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "android"
+val persistentKeyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "androiddebugkey"
+val persistentKeyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: "android"
+
 android {
+    signingConfigs {
+        create("persistent") {
+            storeFile = file(persistentStorePath)
+            storePassword = persistentStorePassword
+            keyAlias = persistentKeyAlias
+            keyPassword = persistentKeyPassword
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("persistent")
+        }
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("persistent")
+            isMinifyEnabled = false
+        }
+    }
+
     namespace = "com.fatmatilda.virtmaker"
     compileSdk = 36
 
